@@ -84,6 +84,10 @@ A beállítóhálózaton a Wi-Fi-párosítás érhető el. Az első párosítás
 
 Az üres mező kikapcsolja az adott irányt. A parancshoz és a visszajelzéshez külön Loxone-pontot használj. Újracsatlakozáskor az első érték lesz a változásfigyelés alapja. A következő változás indít kazánparancsot. A leszakadás idején bekövetkezett változások kimaradnak, a kazán utoljára elfogadott beállítása pedig érvényben marad.
 
+### Adapter-életjel a Loxone-ban
+
+Az **Adapter üzemideje** (`uptime`) sorhoz rendelj numerikus virtuális bemenetet, perc mértékegységgel. Az érték az indítás óta eltelt egész percek száma. Kapcsolódás után megérkezik az aktuális érték, majd percenként változik. Újraindításkor nulláról kezdődik. A párosítás önmagában nem indít eBUS-forgalmat. Ha például három percig nincs értékváltozás, a Loxone jelezhet adapter- vagy kapcsolathibát. Az életjel az adapter és a Miniserver kapcsolatát mutatja, a kazán elérhetőségét külön kazán-visszajelzéssel követheted.
+
 ### Mikor kérdez az adapter a kazántól?
 
 | Loxone-párosítás | Az adapter által indított eBUS-forgalom |
@@ -141,7 +145,7 @@ A szivattyút és a váltószelepet a kazán saját szabályozója működteti. 
 
 Az adapter adatpontonként az utolsó élő mintának és a legutóbbi kézi kiolvasás eredményének tart fenn helyet a RAM-ban. A méréseket nem naplózza a flashbe. A passzívan megfigyelt eBUS-üzenetek nyolc férőhelyes körpufferbe kerülnek. A Loxone értékváltozásait a firmware 24 bájtos rekordokban dolgozza fel, az OTA-képet pedig darabokban írja a flashbe. A hálózati kapcsolatoknak és a webes kéréseknek futás közben további, átmeneti memória kell.
 
-Az adapter önállóan újracsatlakozik hálózati vagy Miniserver-kiesés után. Napi ütemezett újraindítás nincs. Az ESP32-C6 megszakításfigyelő watchdogja kezelhet tartósan blokkolt megszakítást. Az alkalmazás főciklusa nincs külön feliratkoztatva a feladatfigyelő watchdogra. A hosszú távú stabilitás ellenőrzéséhez a tényleges összeállításon tartós próba szükséges, ismételt hálózatvesztéssel, újracsatlakozással és kézi kiolvasással. [ESP-IDF watchdogok](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32c6/api-reference/system/wdts.html)
+Az adapter önállóan újracsatlakozik hálózati vagy Miniserver-kiesés után. Napi ütemezett újraindítás nincs. Az ESP32-C6 megszakításfigyelő watchdogja kezelhet tartósan blokkolt megszakítást. A feladatfigyelő watchdog az indulás után a teljes főciklust figyeli. Ha két percig egyetlen kör sem ér véget, újraindítja az adaptert. A hálózatra vagy eBUS-válaszra váró, működő főciklus továbbra is visszajelez. A hosszú távú stabilitás ellenőrzéséhez a tényleges összeállításon tartós próba szükséges, ismételt hálózatvesztéssel, újracsatlakozással és kézi kiolvasással. [ESP-IDF watchdogok](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32c6/api-reference/system/wdts.html)
 
 ## Kiadás és frissítés
 

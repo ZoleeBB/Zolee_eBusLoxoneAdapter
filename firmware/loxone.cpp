@@ -2,7 +2,7 @@
 // main/app_loxone_model.c). Gen2 v17 uses verified WSS for token commands.
 #include "loxone.h"
 #include "loxone_stream.h"
-#include "boiler.h"
+#include "adapter_points.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -404,10 +404,10 @@ bool visitServer(C& c, Fn f) {
 template <class Fn>
 bool encode(const Config& c, Fn write) {
     if (!visitServer(c,write)) return false;
-    for (size_t i = 0; i < MaxPoints && i < Boiler::count(); ++i) {
+    for (size_t i = 0; i < MaxPoints && i < AdapterPoints::count(); ++i) {
         const auto& m = c.points[i];
         if (!*m.state && !*m.action) continue;
-        const char* key = Boiler::point(i).key;
+        const char* key = AdapterPoints::point(i).key;
         if (!*key || strlen(key) >= maxKeyBytes || !write(key) || !write(m.state) || !write(m.action))
             return false;
     }
@@ -431,7 +431,7 @@ bool valid(const Config& c, const char** reason) {
         const Mapping& point = c.points[i];
         if (!terminated(point.state,sizeof(point.state)) || !terminated(point.action,sizeof(point.action))) return false;
         if (!*point.state && !*point.action) continue;
-        if (i >= Boiler::count() || (*point.state && !Boiler::point(i).writable)) return false;
+        if (i >= AdapterPoints::count() || (*point.state && !AdapterPoints::point(i).writable)) return false;
         if (*point.state && !parseUuid(point.state,uuid)) return false;
         if (*point.action && !parseUuid(point.action,uuid)) return false;
         if (*point.state && Boiler::isProgramControl(i)) {
@@ -472,10 +472,10 @@ bool load(Config& c) {
         Mapping m{};
         ok = nextField(key) && *key && nextField(m.state) && nextField(m.action);
         if (!ok) break;
-        for (size_t i = 0; i < MaxPoints && i < Boiler::count(); ++i) {
-            if (strcmp(Boiler::point(i).key,key)) continue;
+        for (size_t i = 0; i < MaxPoints && i < AdapterPoints::count(); ++i) {
+            if (strcmp(AdapterPoints::point(i).key,key)) continue;
             if (c.points[i].state[0] || c.points[i].action[0]) { ok = false; break; }
-            if (!Boiler::point(i).writable) m.state[0] = 0;
+            if (!AdapterPoints::point(i).writable) m.state[0] = 0;
             c.points[i] = m;
             break;
         }

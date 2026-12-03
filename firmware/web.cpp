@@ -5,12 +5,14 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <esp_random.h>
+#include <lwip/sockets.h>
+#include <cerrno>
 #include <esp_timer.h>
 #include <mbedtls/pkcs5.h>
 #include <mbedtls/platform_util.h>
 #include <memory>
 #include <new>
-#include "boiler.h"
+#include "adapter_points.h"
 #include "loxone.h"
 #include "network.h"
 #include "ota.h"
@@ -34,6 +36,7 @@ class PanelServer : public WebServer {
       if (!_currentClient) return;
       phase = Phase::Headers;
       accepted = activity = millis();
+      responseStarted=false;
       received = headerBytes = separators = 0;
       _clientContentLength = -1;
       _currentMethod = HTTP_ANY;
@@ -91,6 +94,25 @@ class PanelServer : public WebServer {
   String line, body;
   size_t received=0,headerBytes=0,separators=0;
   uint32_t accepted=0,activity=0;
+
+  bool responseStarted=false;
+  uint32_t responseAt=0;
+  // Bound the entire reply, including a peer that makes arbitrarily slow progress.
+  size_t _currentClientWrite(const char* data, size_t length) override {
+    if (!responseStarted) { responseAt=millis(); responseStarted=true; }
+    size_t sent=0;
+    while (sent<length && _currentClient.fd()>=0 && millis()-responseAt<5000) {
+      const int n=::send(_currentClient.fd(),data+sent,length-sent,MSG_DONTWAIT);
+      if (n>0) sent+=n;
+      else if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) delay(1);
+      else break;
+    }
+    if (sent<length) _currentClient.stop();
+    return sent;
+  }
+  size_t _currentClientWrite_P(PGM_P data, size_t length) override {
+    return _currentClientWrite(data,length);
+  }
 
   int headerLine() {
     if (_currentMethod==HTTP_ANY) {
@@ -443,7 +465,7 @@ $('structure').onchange=async e=>{
 };
 function drawPoint(p){const box=document.createElement('div'), head=document.createElement('h3'), val=document.createElement('output'), row=document.createElement('div');
   box.className='point';head.textContent=p.label+' ';val.id='v_'+p.key;val.setAttribute('aria-live','off');val.textContent='—';row.className='row';
-  head.append(val);row.append(field('a_'+p.key,'Kazán → Loxone · virtuális bemenet UUID',p.action));
+  head.append(val);row.append(field('a_'+p.key,(p.key==='uptime'?'Adapter':'Kazán')+' → Loxone · virtuális bemenet UUID',p.action));
   if(p.writable)row.append(field('s_'+p.key,'Loxone → kazán · állapot UUID',p.state));box.append(head,row);return box;}
 function staticFields(){$('staticFields').hidden=$('network').elements.dhcp.checked;}
 $('network').elements.dhcp.onchange=staticFields;
@@ -556,8 +578,8 @@ void settings() {
     ",\"port\":" + String(server.port ? server.port : 443) + ",\"user\":" + quote(server.user) + ",\"ca\":");
   http.sendContent(quote(server.ca));
   http.sendContent("},\"points\":[");
-  for (size_t i = 0; i < Boiler::count() && i < Loxone::MaxPoints; ++i) {
-    const auto& p = Boiler::point(i);
+  for (size_t i = 0; i < AdapterPoints::count() && i < Loxone::MaxPoints; ++i) {
+    const auto& p = AdapterPoints::point(i);
     const auto& map = config->points[i];
     http.sendContent(String(i ? ",{" : "{") + "\"key\":" + quote(p.key) + ",\"label\":" + quote(p.label) +
       ",\"writable\":" + (p.writable ? "true":"false") + ",\"action\":" + quote(map.action) +
@@ -604,18 +626,20 @@ void status() {
   // Send several rows per HTTP chunk; never allocate a full page of measurements.
   String rows;
   rows.reserve(512);
-  for (size_t i = 0; i < Boiler::count(); ++i) {
-    const auto& p = Boiler::point(i);
+  for (size_t i = 0; i < AdapterPoints::count(); ++i) {
+    const auto& p = AdapterPoints::point(i);
     float value = 0, manual = 0;
-    const bool fresh = Boiler::read(i,value) && isfinite(value);
+    const bool uptime = i==AdapterPoints::uptimeIndex();
+    const bool fresh = uptime || (Boiler::read(i,value) && isfinite(value));
     rows += i ? ",{\"key\":" : "{\"key\":";
     rows += quote(p.key);
     rows += ",\"unit\":";
     rows += quote(p.unit);
     rows += ",\"value\":";
-    rows += fresh ? String(value,2) : String("null");
+    if (uptime) rows += String(AdapterPoints::uptimeMinutes());
+    else rows += fresh ? String(value,2) : String("null");
     rows += ",\"manual\":";
-    if (scan.state == Boiler::ScanState::Idle) rows += "null";
+    if (uptime || scan.state == Boiler::ScanState::Idle) rows += "null";
     else {
       const auto result = Boiler::scanValue(i,manual);
       if (result == Boiler::ScanValue::Available && isfinite(manual)) rows += String(manual,2);
@@ -651,8 +675,8 @@ void saveLoxone() {
   if (!copyArg("host",s.host) || !copyArg("user",s.user) || !copyArg("ca",s.ca) ||
       (!http.arg("password").isEmpty() && !copyArg("password",s.password)))
     return reply(400, "Hiányzó vagy túl hosszú Loxone-beállítás.");
-  for (size_t i = 0; i < Boiler::count() && i < Loxone::MaxPoints; ++i) {
-    const auto& p = Boiler::point(i);
+  for (size_t i = 0; i < AdapterPoints::count() && i < Loxone::MaxPoints; ++i) {
+    const auto& p = AdapterPoints::point(i);
     auto& m = config->points[i];
     if (!copyArg(String("a_") + p.key, m.action)) return reply(400, "Érvénytelen virtuális bemenet UUID.");
     if (p.writable) {
