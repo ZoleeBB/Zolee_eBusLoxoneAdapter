@@ -550,7 +550,9 @@ void saveLoxone() {
       m.state[0] = 0;
     }
   }
-  if (!Loxone::valid(*config)) return reply(400, "Ellenőrizd a Miniserver címét, tanúsítványát, hozzáférését és az UUID-ket.");
+  const char* reason = nullptr;
+  if (!Loxone::valid(*config,&reason))
+    return reply(400, reason ? reason : "Ellenőrizd a Miniserver címét, tanúsítványát, hozzáférését és az UUID-ket.");
   if (!Loxone::save(*config)) return reply(503, "A mentés sikertelen.");
   reply(200, "A Loxone-beállítások mentve. Az adapter újraindul.");
   rebootAt = millis() + 1200;

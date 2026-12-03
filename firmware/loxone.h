@@ -24,7 +24,7 @@ struct Config {
     Mapping points[MaxPoints];
 };
 
-bool valid(const Config& config);
+bool valid(const Config& config, const char** reason = nullptr);
 bool load(Config& config);
 bool save(const Config& config);
 // Copies the configuration. Saved changes take effect after restart.

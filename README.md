@@ -1,67 +1,122 @@
 # Zolee eBUS – Loxone adapter
 
-Önálló firmware az **eBUS Adapter Stick C6** és a **WOLF FGB-28** összekötésére egy helyi Loxone Gen2 Miniserverrel. Az első profil a saját előlapos, BM-2 nélküli kazánhoz készült, külső érzékelővel, E1 termosztátkontaktussal és külön HMV-tárolóval. A C6 közvetlenül kommunikál az eBUS-on és a Miniserverrel. A beüzemeléshez nincs szükség külön ebusd kiszolgálóra.
+A firmware egy **WOLF FGB-28** kazánt köt össze a helyi **Loxone Gen2 Miniserverrel** az **eBUS Adapter Stick C6** segítségével. A Loxone beállíthatja a kazán előremenő hőmérsékletét, a használati melegvíz (HMV) tárolójának célhőmérsékletét és a kazán programját. A mért értékek és az állapotok visszajelzésként megjelenhetnek a Loxone-ban. A Stick önállóan működik, külön ebusd kiszolgáló nélkül.
 
-**Ellenőrzési szint:** C6 célfordítás, szimulált eBUS és gazdagépes regressziós tesztek. A tényleges FGB-28-cal és Miniserverrel végzett helyszíni próba még hátravan. Az első bekötéskor célszerű csak az előremenő hőmérséklet visszajelzését párosítani, és az eredményt összevetni a kazán előlapjával.
+[Legújabb kiadás](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest) · [Első telepítés](#első-telepítés) · [Üzemmódok](#üzemmódok) · [Loxone-párosítás](#loxone-párosítás) · [Hibakeresés](#hibakeresés)
 
-## A három vezérlés
+| Az illesztés része | Támogatott összeállítás |
+| --- | --- |
+| Kazán | WOLF FGB-28 saját kezelőpanellel, BM-2 nélkül, külső hőmérséklet-érzékelővel, E1 termosztátkontaktussal és külön HMV-tárolóval |
+| Adapter | ESP32-C6 alapú eBUS Adapter Stick C6, 4 MB flash, USB-C tápellátás |
+| Hálózat | Elsődlegesen USR-ES1 / W5500 Ethernet-modul, alternatívaként 2,4 GHz-es Wi-Fi |
+| Miniserver | Loxone Gen2, v17-es helyi API, tanúsítvány-ellenőrzéssel védett WebSocket (WSS) |
 
-| Adatpont | Loxone parancs | Mit ellenőriz az adapter? |
+A C6-fordítás, a virtuális eBUS-on végzett próbák és a gazdagépes regressziós tesztek automatizáltak. A tényleges FGB-28, a Stick és a Miniserver együttes helyszíni ellenőrzése még hátravan. Első próbához az előremenő **mért** hőmérsékletét párosítsd, és hasonlítsd össze a kazán előlapján látható értékkel. [Tesztek és fordítások](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/actions/workflows/firmware.yml)
+
+## Üzemmódok
+
+A **`program`** adatpont a kazán előlapján választható három programot kezeli. A Loxone oldalán numerikus választót használj az alábbi egész értékekkel. Visszajelzésként az adapter ugyanazt a kódot adja a kazánról kiolvasott programhoz.
+
+| Loxone-érték | Előlapi program | Helyiségfűtés | HMV-tároló fűtése |
+| ---: | --- | --- | --- |
+| **1** | Készenlét | Kikapcsolva, a kazán fagyvédelme aktív | Kikapcsolva |
+| **3** | Téli üzem | Fűtési igény esetén engedélyezett | Engedélyezett |
+| **5** | Nyári üzem | Kikapcsolva | Engedélyezett |
+
+A `program` a kezelő által választott programot mutatja. Az égő és a szivattyú pillanatnyi működését külön adatpontokon tudod megfigyelni. [WOLF FGB-(K) szerelési útmutató, 28. és 30. oldal](https://wolf-hu.eu/wp-content/uploads/szerelesi_utasitasok/fali-kazanok/FGB-%28K%29%20szerel%C3%A9si%20utas%C3%ADt%C3%A1s_3066488_202003.pdf#page=28) · [Az FGB programválasztó kódjai a modellleírásban](https://github.com/zivillian/ism7mqtt/blob/79918120c53bd6d4e092af227263dbb3367d64d4/src/ism7mqtt/Resources/parameter.xml#L20373-L20382)
+
+**Áttérés a korábbi 0/1 kapcsolóról.** A meglévő `enabled` parancsnál a **0 készenlétet**, az **1 téli üzemet** kér. Visszajelzésként készenlétben 0-t, nyári és téli üzemben 1-et ad. A két mezőben az **1 mást jelent**. Háromállású vezérléshez töröld az `enabled` parancs-UUID-ját, a numerikus választó állapot-UUID-ját írd a `program` sorába, majd mentsd a beállításokat. Mindkét visszajelzés használható, az üzemmódváltáshoz egy parancsforrás rendelhető.
+
+## Hőmérsékleti célértékek
+
+| Parancs | Loxone-érték | A kazánoldali írás feltétele |
 | --- | --- | --- |
-| `flow_set` | Előremenő célhőmérséklet, egész °C | A H54 értéke 0, a kért érték a kazánból olvasott alsó és felső határ között van. |
-| `dhw_set` | Tároló célhőmérséklete, egész °C | A kazán tárolós HMV-készítésre van állítva. A cél legalább 30 °C, és belefér a kazán saját felső határába. |
-| `enabled` | 0 = készenlét, 1 = téli üzem | A kazán a saját üzemmódját állítja át. Bekapcsoláskor a fűtés és a HMV engedélyezett. Az aktuális nyári/téli/készenléti mód külön is olvasható a `program` ponton. |
+| `flow_set` | Előremenő fűtővíz, egész °C | H54 = 0. A megadott érték 20–90 °C közé, **és** a kazánról olvasott alsó és felső határ közé esik. |
+| `dhw_set` | HMV-tároló, egész °C | A kazán tárolós HMV-készítésre van állítva. A cél legalább 30 °C, legfeljebb 80 °C, és belefér a kazán saját felső határába. |
 
-Az abszolút előremenő célérték használatához a kazánon a **H54 fűtési jelleggörbét 0-ra kell állítani**. Aktív görbénél az adapter a kezelőfelületen jelzi az elutasítást. Az E1 kontaktus meglévő fűtésigény-jelzése továbbra is használható. A fűtés engedélyezése, az előírt hőfok és az égő tényleges üzeme külön jelzés. Készenlétben a kazán saját védelmi funkciói a Wolf szabályai szerint működnek. [WOLF FGB-(K) szerelési útmutató, 28. és 41. oldal](https://wolf-hu.eu/wp-content/uploads/szerelesi_utasitasok/fali-kazanok/FGB-%28K%29%20szerel%C3%A9si%20utas%C3%ADt%C3%A1s_3066488_202003.pdf)
-
-A 30 párosítható adatpont között szerepel az előremenő, visszatérő, külső és HMV-hőmérséklet, a rendszer nyomása, a moduláció, az égő állapota és hibajelzése, a szivattyú, a váltószelep és az üzemóra. Minden mezőt felsorol az adminfelület. Az érzékelő hiányát és az elévült értéket az adapter üres értékként kezeli. [Adatpontok és WOLF regiszterszámok](firmware/boiler.cpp)
+Aktív időjárásfüggő görbe mellett a kazán a külső érzékelő alapján számítja a célértéket. Ha ezt a Loxone veszi át, a **H54 fűtési görbét a kazánon kell 0-ra állítani**. Az adapter írás előtt ellenőrzi a H54-et, és aktív görbénél jelzi az elutasítást. Az E1 kontaktus közben tovább használható a fűtésigény jelzésére. A célértéket a `flow_set`, az aktuális mért vízhőmérsékletet a `flow` ponton követheted. [WOLF FGB-(K) szerelési útmutató, 41. oldal](https://wolf-hu.eu/wp-content/uploads/szerelesi_utasitasok/fali-kazanok/FGB-%28K%29%20szerel%C3%A9si%20utas%C3%ADt%C3%A1s_3066488_202003.pdf#page=41)
 
 ## Első telepítés
 
-1. A cél a 4 MB flash-memóriás **Stick C6**. Vezetékes használathoz a hozzá tartozó **USR-ES1 / W5500** modul szükséges. A gyártó USB-C tápellátást ad meg az Ethernet-összeállításhoz is. [Hardver, ábra és lábkiosztás](https://adapter.ebusd.eu/v5-c6/stick.en.html)
-2. A legújabb kiadásból töltsd le a `zolee-ebus-c6-factory.bin` fájlt. Az első telepítés USB-n történik, mert a saját firmware más partíciókiosztást használ. Az USB-t a Stick gombját lenyomva csatlakoztasd a letöltési módhoz. Az alábbi példa az esptool 5 szintaxisát használja Windows alatt. A tényleges portot helyettesítsd be. [Kiadások](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases)
-3. Az első parancs elmenti az adott példány teljes gyári flashét. A második lecseréli azt a kiadás képére. A gyári mentést tartsd meg a saját eszközödhöz. Az írás után indítsd újra a Sticket.
+**1. Gyári mentés és USB-s telepítés.** A kiadásból töltsd le a `zolee-ebus-c6-factory.bin` fájlt. Tartsd lenyomva a Stick gombját az USB-csatlakoztatás közben a letöltési módhoz. Az alábbi Windows-példa az esptool 5 szintaxisát használja. A `COM5` helyére a Stick portját írd. Az első parancs menti az adott példány teljes gyári flashét. A második felülírja a flasht az új partíciókiosztással és a firmware-rel. A mentést őrizd meg. Az írás után indítsd újra a Sticket. [Telepítőkép](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest/download/zolee-ebus-c6-factory.bin) · [Hardver, ábra és lábkiosztás](https://adapter.ebusd.eu/v5-c6/stick.en.html)
 
 ```powershell
 esptool --chip esp32c6 --port COM5 read-flash 0x0 0x400000 original-stick-c6.bin
 esptool --chip esp32c6 --port COM5 write-flash 0x0 zolee-ebus-c6-factory.bin
 ```
 
-**Ethernettel** az adapter DHCP-címet kér, és a fizikai LAN-kapcsolat idejére kikapcsolja a Wi‑Fi-rádiót. A router klienslistájában a `zolee-ebus` nevet vagy az új Ethernet-eszköz IP-címét keresd. A helyi kezelőfelület címe `http://<adapter-ip>/`.
+**2. Hálózati csatlakozás.**
 
-**Ethernet és mentett Wi-Fi nélkül** indulás után a `Zolee-eBUS-XXXXXX` nyílt, 2,4 GHz-es hálózat jelenik meg. Csatlakozz hozzá, válaszd ki az otthoni SSID-t és add meg a jelszót. A telefon hálózati bejelentkezési ablaka megnyitja a beállítást. Ha a telefon ezt elnyomja, nyisd meg a `http://192.168.4.1/` címet. A firmware sikeres társítás és IP-cím megszerzése után ment és újraindul. A beállító hálózaton csak a Wi-Fi párosítás érhető el. Az első párosítás nyílt rádiókapcsolaton, HTTP-vel történik.
+| Indításkor | Teendő |
+| --- | --- |
+| Van élő Ethernet-kapcsolat | A Stick DHCP-címet kér és kikapcsolja a Wi-Fi-rádiót. A router klienslistájában keresd a `zolee-ebus` nevet vagy az új Ethernet-eszköz IP-címét. Nyisd meg a `http://<adapter-ip>/` címet. |
+| Nincs Ethernet és nincs mentett Wi-Fi | Csatlakozz a Stick nyílt `Zolee-eBUS-XXXXXX` hálózatához. A felugró oldalon válaszd ki az otthoni SSID-t és add meg a jelszavát. Ha a telefon nem nyit ablakot, írd be a `http://192.168.4.1/` címet. |
 
-**Az első adminbelépéshez** az eszköz USB-soros konzolján olvasható az aktuális párosítási kód (115200 baud). A `pair` parancs és Enter az első adminjelszó megadásáig újra kiírja. A helyi adminoldalon állíts be saját jelszót. A felület HTTP-t használ, ezért olyan hálózatról kezeld, amelyen a hitelesítő adatokat is átadhatod. A Wi-Fi vagy a statikus IP elrontása esetén USB-n a `network-reset` parancs törli a hálózati beállításokat és újraindítja az adaptert. A Loxone-párosításokat és az adminjelszót megőrzi.
+A beállítóhálózaton a Wi-Fi-párosítás érhető el. Az első párosítás nyílt rádiókapcsolaton, HTTP-vel történik. Sikeres csatlakozás és IP-cím megszerzése után a Stick ment, újraindul, és már az otthoni hálózatról érhető el.
+
+**3. Adminisztrátori belépés.** Nyisd meg a Stick USB-soros konzolját 115200 baud sebességgel. Az induláskor megjelenő kódot az első adminjelszó megadásáig a `pair` parancs és az Enter újra kiírja. Az otthoni hálózaton nyisd meg a helyi webfelületet, add meg a párosítási kódot, és hozz létre saját adminjelszót. A kezelőfelület HTTP-n érhető el, ezért megbízható hálózatról használd.
+
+## Loxone-párosítás
+
+1. A webfelületen add meg a helyi Miniserver gépnevét és WSS-portját (alapértelmezésben 443). Olyan nevet használj, amely helyi IPv4-címre oldódik, és szerepel a Miniserver tanúsítványában.
+2. Add meg a megfelelő PEM bizalmi tanúsítványt és egy Loxone-felhasználót, amely hozzáfér az érintett vezérlőkhöz. A tanúsítvány érvényességi idejének ellenőrzéséhez az adapter megvárja az időszinkront. [Loxone Miniserver API v17](https://www.loxone.com/enen/wp-content/uploads/sites/3/2026/04/1700_Communicating-with-the-Miniserver.pdf)
+3. Add meg a használni kívánt UUID-ket. A Miniserver projektjéhez tartozó `LoxAPP3.json` fájlt a böngészőben is megnyithatod és név szerint választhatsz. A fájl helyben marad, az adapterre csak a kiválasztott UUID-k kerülnek. Mentés után az adapter újraindul.
+
+| Adatirány | Loxone-oldali végpont | Példa |
+| --- | --- | --- |
+| Kazán → Loxone | Virtuális bemenet műveleti UUID-ja (`uuidAction`) | A `flow` értéke a mért előremenő hőmérséklet bemenetére kerül. |
+| Loxone → kazán | A forráselem numerikus állapotának UUID-ja (`states`) | A háromállású választó `3 → 5` változása nyári üzemre állítja a kazánt. |
+
+Az üres mező kikapcsolja az adott irányt. A parancshoz és a visszajelzéshez külön Loxone-pontot használj. Újracsatlakozáskor az első érték lesz a változásfigyelés alapja. A következő változás indít kazánparancsot. A leszakadás idején bekövetkezett változások kimaradnak, a kazán utoljára elfogadott beállítása pedig érvényben marad.
+
+Írás előtt az adapter azonosítja a WOLF családot és a 28 kW-os változatot, majd ellenőrzi a parancs feltételeit és a kazán aktuális értékét. Módosítás után visszaolvassa az eredményt. Hiányzó nyugta esetén is a visszaolvasásból dönt. Az állapotoldal jelzi az elutasítás vagy az eltérés okát. A buszon egyszerre egy kérés lehet folyamatban. Üres párosításoknál nincs aktív kazánlekérdezés.
+
+### A 30 párosítható adatpont
+
+| Csoport | Adatpontok |
+| --- | --- |
+| Programválasztás | `program` (1/3/5), `enabled` (korábbi 0/1 kapcsoló) |
+| Fűtővíz | `flow_set` (beállított érték), `flow_target` (kazán aktuális célértéke), `flow` (mért előremenő), `return` (visszatérő) |
+| Fűtési görbe és határok | `outdoor` (külső hőmérséklet), `curve` (jelleggörbe), `curve_adjust` (korrekció), `flow_min`, `flow_max` |
+| HMV | `dhw_set` (tároló beállítása), `dhw_target` (kazán aktuális HMV-célértéke), `dhw` (mért hőmérséklet), `dhw_max`, `dhw_config` |
+| Kazán és égő | `operating` (kazán pillanatnyi üzemállapota), `burner_status`, `burner_fault` (égőhibajelzés), `flame`, `modulation`, `flue` (füstgázhőmérséklet), `burner_hours` |
+| Vízoldal és kapcsolójelek | `pressure` (rendszernyomás), `pump`, `pump_speed`, `valve_dhw`, `thermostat`, `limiter_ok` |
+| Készülékadat | `firmware` (a kazán szoftververziója) |
+
+Az adminoldal a hiányzó vagy elévült mérésnél üres értéket mutat. Érvényes mintát a párosított visszajelzéshez továbbít. A regiszterszámok, egységek és átváltások a [kazánprofilban](firmware/boiler.cpp) találhatók.
 
 ## Hálózat és idő
 
-- A webfelületen DHCP vagy fix IPv4-cím, maszk, átjáró és DNS adható meg. A címbeállítás a LAN-ra és a Wi-Fi kliensre egyaránt vonatkozik. Mentés után az új címen nyitható meg az oldal.
-- Kábelkihúzáskor az adapter mentett Wi-Fi esetén arra vált, a LAN visszatérésekor pedig ismét a kábelt használja. A mentett Wi-Fi kapcsolatot 15 másodpercenként újrapróbálja. Egy működő LAN-kapcsolat megszakadása önmagában nem nyit nyilvános beállító hálózatot.
-- Az elsődleges időkiszolgálót **DHCP option 42** adja. Ennek hiányában az adapter a megadott NTP-címet használja. Ha egyik sincs és a nyilvános NTP engedélyezett, a `pool.ntp.org` szolgáltatót keresi. Fix IP-nél közvetlenül megadható például a helyi NAS NTP-címe.
-- A két alapértelmezett internetes kivétel a nyilvános tartalék NTP és a GitHub Releases éjféli ellenőrzése. Mindkettő külön kikapcsolható. Teljesen helyi üzemhez állíts be LAN-on elérhető NTP-t a WSS és az óra számára. A HTML, CSS és JavaScript a C6 flashében van. A firmware-ben nincs telemetria, MQTT, felhőalapú buszleírás-letöltés vagy általános hálózati eBUS-író végpont.
-
-## Loxone párosítás
-
-A helyi Gen2 Miniserver WSS-végpontját add meg (alapértelmezett port 443). Olyan gépnevet használj, amely a helyi DNS-ben privát IPv4-címre oldódik és szerepel a kiszolgáló tanúsítványában. Add meg a megfelelő PEM bizalmi tanúsítványt és egy Loxone-felhasználót, amely hozzáfér az érintett vezérlőkhöz. A tanúsítvány érvényességi idejének ellenőrzéséhez az adapter megvárja az időszinkront. [Loxone Miniserver API v17](https://www.loxone.com/enen/wp-content/uploads/sites/3/2026/04/1700_Communicating-with-the-Miniserver.pdf)
-
-| Irány | Mit párosíts | Példa |
-| --- | --- | --- |
-| Kazán → Loxone | A Miniserver virtuális bemenetének műveleti UUID-ja (`uuidAction`) | A mért előremenő hőmérséklet vagy a lángjelzés bekerül a Loxone programba. |
-| Loxone → kazán | A Loxone forráselem numerikus állapotának UUID-ja (`states`) | A fűtési célérték változása 45-ről 46 °C-ra beállítja a kazánon a 46 °C-ot. |
-
-Az adminoldalon a Miniserver projektjéhez tartozó `LoxAPP3.json` fájlból név alapján is kiválaszthatók a jelöltek. A fájlt a böngésző dolgozza fel, a teljes Loxone projektet nem küldi az adapterre. Az üresen hagyott irány inaktív. Külön Loxone-pontot használj a parancshoz és a visszajelzéshez. Újracsatlakozáskor az első állapot a változásfigyelés alapértéke. Az adapter az ezután érkező változást küldi a kazánnak. A kapcsolat nélkül bekövetkezett változásokat nem játssza vissza. A legutoljára elfogadott kazánbeállítás érvényben marad, amíg a kazánon vagy a következő Loxone-paranccsal meg nem változik.
-
-Írás előtt az adapter azonosítja a WOLF családot, a 28 kW-os változatot és ellenőrzi a parancs feltételeit. Az eredményt visszaolvassa. Nyugtavesztéskor először a tényleges értéket kéri le. A webes állapot mutatja az elutasítás vagy az eltérés okát. A buszon egyszerre egy kérés lehet folyamatban. Üres párosításoknál nincs aktív kazánlekérdezés. Más készülékhez új, ellenőrzött adatpontprofil szükséges. [FGB-profil és közösségi mérési előzmények](https://github.com/vgropp/wolf-registers/blob/68af44fe2461fbe35739d321dfd650cb227c189d/HISTORY.md)
+- **Címzés.** A webfelületen DHCP vagy fix IPv4-cím, maszk, átjáró és DNS adható meg. A címbeállítás a LAN-ra és a Wi-Fi kliensre egyaránt vonatkozik. Mentés után az új címen nyitható meg az oldal.
+- **Újracsatlakozás.** Kábelkihúzáskor az adapter mentett Wi-Fi esetén arra vált, a LAN visszatérésekor ismét a kábelt használja. A mentett Wi-Fi kapcsolatot 15 másodpercenként próbálja újra. Egy korábban élő LAN-kapcsolat megszakadása önmagában nem nyit nyilvános beállítóhálózatot.
+- **Pontos idő.** A DHCP 42-es opciójában érkezett NTP-kiszolgáló az első. Ennek hiányában az adapter a kézzel megadott NTP-címet választja. Ha egyik sincs és a nyilvános tartalék engedélyezett, a `pool.ntp.org` szolgáltatót keresi. Fix IP-nél például a helyi NAS NTP-címe adható meg.
+- **Teljesen helyi üzem.** Állíts be helyi NTP-kiszolgálót, kapcsold ki a nyilvános NTP-tartalékot és az éjféli GitHub-frissítést. A webfelület összes állománya az adapter flashmemóriájában van. A firmware működéséhez nem kell MQTT, felhőből letöltött buszleírás vagy interneten keresztül elért Miniserver.
 
 ## Kiadás és frissítés
 
-A `main` ágra kerülő módosításból a sikeres GitHub Actions tesztek és fordítás után kiadás készül. Az USB-s teljes képet az első telepítéshez használd. A webes frissítő a **`zolee-ebus-c6.ota`** csomagot fogadja.
+A `main` ágra kerülő módosításból a sikeres tesztek és fordítás után a GitHub Actions kiadást készít. A frissítéshez válaszd a telepítés módjának megfelelő fájlt.
 
-Az automatikus frissítő budapesti idő szerint éjfélkor ellenőrzi a legfrissebb kiadást. Átmeneti hibánál az éjfél utáni órában újrapróbálkozik. Újabb verziót a másik alkalmazáspartícióra ír, ellenőrzi a célhardvert, verziót, SHA‑256-ot és az ESP-képet, majd újraindul. Az új program 30 másodperc futás és a beállítástár elérhetőségének ellenőrzése után igazolja vissza az indítást. Az automatikus letöltést TLS és a GitHub kiadási helye hitelesíti. A csomaghoz külön kiadói aláírás nem tartozik.
+| Felhasználás | Kiadási fájl |
+| --- | --- |
+| Első telepítés USB-n, teljes flashkép | [zolee-ebus-c6-factory.bin](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest/download/zolee-ebus-c6-factory.bin) |
+| Már telepített adapter kézi frissítése a webes **Firmware-frissítés** panelen | [zolee-ebus-c6.ota](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest/download/zolee-ebus-c6.ota) |
+| A letöltött fájlok SHA-256 ellenőrzőösszegei | [SHA256SUMS](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest/download/SHA256SUMS) |
+
+Az automatikus frissítő budapesti idő szerint éjfélkor ellenőrzi a legfrissebb kiadást. Átmeneti hibánál az éjfél utáni órában újrapróbálkozik. Az újabb firmware-t a másik alkalmazáspartícióra írja, ellenőrzi a célhardvert, a verziót, a SHA-256 összeget és az ESP-képet, majd újraindul. Az új program 30 másodperc futás és a beállítástár elérhetőségének ellenőrzése után igazolja vissza az indítást. Az automatikus letöltést TLS és a GitHub kiadási helye hitelesíti. A csomaghoz külön kiadói aláírás nem tartozik.
+
+## Hibakeresés
+
+| Amit tapasztalsz | Mit ellenőrizz? |
+| --- | --- |
+| A telefon a Stick hálózatán van, a beállítóoldal mégsem nyílt meg magától. | Nyisd meg kézzel a `http://192.168.4.1/` címet. Sikeres Wi-Fi-beállítás után az otthoni hálózatra csatlakozz vissza. |
+| Az elmentett fix IP vagy a megváltozott Wi-Fi-jelszó miatt az adapter elérhetetlen. | A fizikai USB-konzolon a `network-reset` parancs törli az IP-, Wi-Fi- és NTP-beállításokat, majd újraindítja a Sticket. A Loxone-párosítások és az adminjelszó megmaradnak. |
+| A Miniserver-kapcsolat az időszinkronra vagy a tanúsítványra vár. | Ellenőrizd az NTP elérhetőségét, majd a helyi DNS-nevet, a WSS-portot és a beállított PEM tanúsítványt. |
+| A célhőmérséklet változott a Loxone-ban, a kazánon mégsem. | Nézd meg az eBUS állapotát a webfelületen. Ellenőrizd a parancs állapot-UUID-ját, a megengedett hőmérsékletet és előremenő célértéknél a H54-et. Újracsatlakozás után a második, ténylegesen megváltozó érték ad parancsot. |
+| A nyári üzem visszajelzése 1. | Az `enabled` bináris jel nyári és téli üzemben is 1. A háromállású kijelzéshez a `program` visszajelzését kapcsold egy numerikus virtuális bemenetre. |
 
 ## Fordítás és források
 
-Arduino CLI 1.3.1, Arduino-ESP32 3.3.8, ArduinoJson 7.4.2, Git, Python 3 és Bash szükséges. A build rögzített commitból készíti elő az eBUS-könyvtárat. Ennek a letöltése csak a fordítógépen történik.
+Arduino CLI 1.3.1, Arduino-ESP32 3.3.8, ArduinoJson 7.4.2, Git, Python 3 és Bash szükséges. A build rögzített commitból készíti elő az eBUS-könyvtárat. Ez a letöltés a fordítógépen történik.
 
 ```bash
 index=https://espressif.github.io/arduino-esp32/package_esp32_index.json
@@ -71,9 +126,13 @@ arduino-cli lib install ArduinoJson@7.4.2
 bash scripts/build.sh build 1
 ```
 
-A szám a csomagba épített kiadásazonosító. Az eszköz csak a telepítettnél nagyobb azonosítót fogad el. A tesztparancsokat a [CI munkafolyamat](.github/workflows/firmware.yml) tartalmazza.
+A `build 1` példában az `1` a csomagba épített kiadásazonosító. Az OTA a telepítettnél nagyobb azonosítót fogad el. A tesztparancsokat a [CI munkafolyamat](.github/workflows/firmware.yml) tartalmazza.
 
-- Az eredeti Stick firmware-repóban a gyártó dokumentációt és változásnaplót közöl. Az eszközspecifikus gyári forráskód nyilvánosan nem érhető el. A saját C6 firmware nyílt eBUS-könyvtárral, helyben feldolgozott táviratokkal és külön hálózati kóddal készült. [Gyári firmware](https://github.com/john30/ebusd-esp32) · [ebusd és protokollreferencia](https://github.com/john30/ebusd)
-- Az eBUS-arbitráció és a protokoll alapja Roland Jax és a közreműködők munkája. A rögzített forrásból alkalmazott C6-módosítások és a szimulátoros teszt a `scripts` könyvtárban találhatók. [yuhu-/ebus](https://github.com/yuhu-/ebus/tree/1c9f4f929d6bfb6bd1b23877b4bfbcd5c76f9b75) · [C6-módosítások](scripts/ebus-c6.patch)
-- A Wolf FGB adatpontok a DTID 250000 modellleírás és a nyilvánosan összevethető eBUS-mérések alapján készültek. A konkrét projekt ezekből a kiválasztott adatpontok azonosítóját és átváltását tartalmazza. [Modellleírások](https://github.com/zivillian/ism7mqtt/tree/79918120c53bd6d4e092af227263dbb3367d64d4/src/ism7mqtt/Resources) · [Wolf eBUS-mérések](https://github.com/john30/ebusd/discussions/779)
+- A gyári C6 firmware-repó a hardver dokumentációját és a változásnaplót közli. A saját firmware nyílt eBUS-könyvtárral és külön hálózati kóddal készült. [Gyári firmware](https://github.com/john30/ebusd-esp32) · [ebusd és protokollreferencia](https://github.com/john30/ebusd)
+- Az eBUS-buszhozzáférés időzítése és a protokoll Roland Jax és a közreműködők munkájára épül. A C6-porthoz készült módosításokat és a szimulátoros tesztet a `scripts` könyvtár tartalmazza. [yuhu-/ebus](https://github.com/yuhu-/ebus/tree/1c9f4f929d6bfb6bd1b23877b4bfbcd5c76f9b75) · [C6-módosítások](scripts/ebus-c6.patch)
+- A WOLF FGB adatpontok a DTID 250000 modellleírás és a nyilvános eBUS-mérések alapján készültek. Más kazánhoz külön ellenőrzött profil szükséges. [Modellleírások](https://github.com/zivillian/ism7mqtt/tree/79918120c53bd6d4e092af227263dbb3367d64d4/src/ism7mqtt/Resources) · [Wolf eBUS-mérések](https://github.com/john30/ebusd/discussions/779)
 - A Miniserver közvetlen integrációjának mintája a [ZoleeEnergyFlowDisplay](https://github.com/ZoleeBB/ZoleeEnergyFlowDisplay/tree/6786e8428c42d28fe43ba0765eb3748c125ed645). A projekt saját forrásának licence [GPL-3.0-or-later](LICENSE).
+
+## A fejlesztés támogatása
+
+Ha használod az adaptert és támogatnád a fejlesztését, itt teheted meg. [Támogatás Ko-fi-n](https://ko-fi.com/E1H8299KGN) · [Támogatás Revoluton](https://revolut.me/zoleebb)

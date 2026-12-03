@@ -415,7 +415,8 @@ bool encode(const Config& c, Fn write) {
 }
 } // namespace
 
-bool valid(const Config& c) {
+bool valid(const Config& c, const char** reason) {
+    if (reason) *reason=nullptr;
     if (!visitServer(c,[](const auto& field){return terminated(field,sizeof(field));})) return false;
     if (c.server.host[0]) {
         if (!c.server.port || !*c.server.user || !*c.server.password ||
@@ -425,6 +426,7 @@ bool valid(const Config& c) {
             if (!isalnum(static_cast<unsigned char>(*p)) && *p!='.' && *p!='-') return false;
     }
     uint8_t uuid[16];
+    bool programSource = false;
     for (size_t i = 0; i < MaxPoints; ++i) {
         const Mapping& point = c.points[i];
         if (!terminated(point.state,sizeof(point.state)) || !terminated(point.action,sizeof(point.action))) return false;
@@ -432,6 +434,13 @@ bool valid(const Config& c) {
         if (i >= Boiler::count() || (*point.state && !Boiler::point(i).writable)) return false;
         if (*point.state && !parseUuid(point.state,uuid)) return false;
         if (*point.action && !parseUuid(point.action,uuid)) return false;
+        if (*point.state && Boiler::isProgramControl(i)) {
+            if (programSource) {
+                if (reason) *reason="Az üzemmódhoz egy parancsforrást válassz: a kazán üzemmódját vagy a korábbi be/ki kapcsolót.";
+                return false;
+            }
+            programSource = true;
+        }
     }
     return true;
 }

@@ -14,6 +14,8 @@ namespace {
 // WOLF SmartSet FGB template DTID 250000. Operator inputs PTID 250056–250058.
 // Wire format and source references are documented in the repository README.
 constexpr uint8_t Slave = 0x08, Master = 0x03;
+constexpr uint16_t ProgramRegister = 10100;
+enum FgbProgram : uint16_t { Standby = 1, Winter = 3, Summer = 5 };
 enum class Kind { Signed, Unsigned, Enabled, Bit, Fault };
 struct Register {
   Point point;
@@ -25,8 +27,8 @@ constexpr Kind S = Kind::Signed, U = Kind::Unsigned;
 constexpr Register regs[] = {
   {{"flow_set","Előremenő beállítás (H54 = 0)", "°C",true},10816,10,S},
   {{"dhw_set","HMV-tároló beállítás", "°C",true},19,10,S},
-  {{"enabled","Üzem engedélyezése (0 készenlét, 1 tél)", "",true},10100,1,Kind::Enabled},
-  {{"program","Kiválasztott program (1 készenlét, 3 tél, 5 nyár)", "",false},10100,1,U},
+  {{"program","Kazán üzemmódja (1 = készenlét, 3 = tél, 5 = nyár)", "",true},ProgramRegister,1,U},
+  {{"enabled","Korábbi be/ki kapcsoló (0 = készenlét, 1 = bekapcsolás téli üzemre)", "",true},ProgramRegister,1,Kind::Enabled},
   {{"flow_target","Tényleges előremenő célhőmérséklet", "°C",false},2,10,S},
   {{"flow","Előremenő hőmérséklet", "°C",false},13,10,S},
   {{"return","Visszatérő hőmérséklet", "°C",false},22,10,S},
@@ -55,7 +57,7 @@ constexpr Register regs[] = {
   {{"firmware","Kazán firmware-verziója", "",false},410,100,S},
 };
 constexpr size_t N = sizeof(regs)/sizeof(regs[0]);
-constexpr size_t Flow = 0, Dhw = 1, Enable = 2, NoPoint = N;
+constexpr size_t Flow = 0, Dhw = 1, Program = 2, Enable = 3, NoPoint = N;
 constexpr uint32_t PollAge = 15000, MaxAge = 75000, JobAge = 20000;
 struct Sample {
   bool telemetry, commands, valid, queued;
@@ -92,7 +94,7 @@ void invalidate() {
   identified=false;
   for (auto& s:samples) s.valid=false;
 }
-bool programme(uint16_t v) { return v==1 || v==3 || v==5; }
+bool programme(double v) { return v==Standby || v==Winter || v==Summer; }
 bool word(const EbusResult& r,uint16_t& v) {
   // ebusd SIN/UIN fields occupy the first two reply payload bytes.
   if (!r.ok || r.replyLength<2) return false;
@@ -104,10 +106,10 @@ void store(uint16_t reg,uint16_t v,uint32_t now) {
     auto& s=samples[i];
     const auto& d=regs[i];
     if (d.number!=reg || (!s.telemetry && !s.commands)) continue;
-    if ((reg==10100 && !programme(v)) || (v==0xffff && d.kind!=Kind::Signed)) { s.valid=false; continue; }
+    if ((reg==ProgramRegister && !programme(v)) || (v==0xffff && d.kind!=Kind::Signed)) { s.valid=false; continue; }
     switch (d.kind) {
       case Kind::Bit: s.value=(v>>d.scale)&1; break;
-      case Kind::Enabled: s.value=v==1?0:1; break;
+      case Kind::Enabled: s.value=v==Standby?0:1; break;
       case Kind::Fault: s.value=v==12?1:0; break;
       case Kind::Unsigned: s.value=float(v)/d.scale; break;
       case Kind::Signed: s.value=float(int16_t(v))/d.scale; break;
@@ -208,7 +210,7 @@ void complete(const EbusResult& r,uint32_t now) {
       ++guardStep; next=Stage::Guard; break;
     }
     case Stage::Before:
-      if ((active==Enable && !programme(v)) ||
+      if ((wireRegister==ProgramRegister && !programme(v)) ||
           (active==Flow && (v<200 || v>900)) ||
           (active==Dhw && (v<300 || v>800))) {
         dropJob("A beállítás jelenlegi értéke érvénytelen"); break;
@@ -225,6 +227,7 @@ void complete(const EbusResult& r,uint32_t now) {
 }
 size_t count() { return N; }
 const Point& point(size_t i) { return regs[i].point; }
+bool isProgramControl(size_t i) { return i==Program || i==Enable; }
 void begin() {
   ready=ebusBegin();
   if (!ready) busText="Az eBUS illesztő nem indult el";
@@ -253,17 +256,19 @@ bool read(size_t i,float& value) {
   if (i>=N || !samples[i].telemetry || !identified || !samples[i].valid || elapsed(millis(),samples[i].measured,MaxAge)) return false;
   value=samples[i].value; return true;
 }
-bool command(size_t i,float value) {
+bool command(size_t i,double value) {
   if (i>=N || !samples[i].commands || !ready || conflictLatched || !isfinite(value)) return false;
   const bool allowed=(i==Flow && value>=20 && value<=90) ||
                      (i==Dhw && value>=30 && value<=80) ||
-                     (i==Enable && (value==0 || value==1));
-  if (!allowed || value!=floorf(value)) { note("A parancs értéke vagy lépésköze érvénytelen"); return false; }
+                     (i==Enable && (value==0 || value==1)) ||
+                     (i==Program && programme(value));
+  if (!allowed || value!=floor(value)) { note("A parancs értéke vagy lépésköze érvénytelen"); return false; }
   // Supersede an older, still unsent request for this point.
   if (active==i && flight!=Stage::Write && flight!=Stage::Verify && next!=Stage::Verify) {
     ebusCancel(); flight=Stage::Idle; dropJob(nullptr);
   }
-  samples[i].requested=(i==Enable)?(value==0?1:3):uint16_t(value*10);
+  if (i==Enable) value=value==0 ? Standby : Winter;
+  samples[i].requested=static_cast<uint16_t>(value*regs[i].scale);
   samples[i].queued=true; samples[i].since=millis();
   return true;
 }
