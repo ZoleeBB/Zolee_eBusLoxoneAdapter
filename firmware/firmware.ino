@@ -46,7 +46,7 @@ void serviceBridge(bool online) {
     double requested;
     // Keep serving the network and the bus even during a burst of state changes.
     for (size_t i = 0; i < Loxone::MaxPoints && Loxone::takeChange(point, requested); ++i) {
-      Boiler::command(point, static_cast<float>(requested));
+      Boiler::command(point, requested);
     }
   }
   Boiler::tick();

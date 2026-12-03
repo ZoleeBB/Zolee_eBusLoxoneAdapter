@@ -105,6 +105,33 @@ int main() {
   Boiler::setLinked(outdoor,true,false); cycle(); assert(Boiler::read(outdoor,value) && std::abs(value+0.3)<0.001);
   registers[12]=0xffff; cycle(); assert(Boiler::read(outdoor,value) && std::abs(value+0.1)<0.001);
   registers[12]=0x8000; cycle(); assert(!Boiler::read(outdoor,value));
+  const size_t program=indexOf("program");
+  assert(Boiler::point(program).writable);
+  assert(!Boiler::command(program,5));  // Switching formats requires its own mapping.
+  Boiler::setLinked(power,true,false);
+  Boiler::setLinked(program,true,true);
+  for (double invalid : {0.0,2.0,4.0,6.0,-1.0,5.000000001,3.5,HUGE_VAL}) {
+    assert(!Boiler::command(program,invalid));
+  }
+  for (uint16_t mode : {5,1,3}) {
+    const auto before=writes.size();
+    change(program,mode);
+    assert(writes.size()==before+1 && writes.back().number==10100 && writes.back().value==mode);
+    assert(Boiler::read(program,value) && value==mode);
+    assert(Boiler::read(power,value) && value==(mode!=1));
+    change(program,mode);  // Duplicate requests do not rewrite the persistent setting.
+    assert(writes.size()==before+1);
+  }
+  registers[10100]=4;
+  const auto beforeInvalid=writes.size();
+  change(program,5);
+  assert(writes.size()==beforeInvalid && !Boiler::read(program,value));
+  registers[10100]=3;
+  echo=false;
+  change(program,5);
+  assert(writes.size()==beforeInvalid+1 && strstr(Boiler::status(),"Eltérés"));
+  assert(Boiler::read(program,value) && value==3);
+  echo=true;
   Boiler::setLinked(dhw,false,false); assert(!Boiler::command(dhw,50));
   for (size_t i=0;i<Boiler::count();++i) Boiler::setLinked(i,false,false);
   cycle(); auto before=submissions; cycle(); assert(submissions==before);
