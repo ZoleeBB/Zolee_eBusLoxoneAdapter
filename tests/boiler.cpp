@@ -15,6 +15,10 @@ unsigned long millis() { return clockMs; }
 namespace {
 EbusResult reply;
 bool waiting, conflict, echo=true, acknowledge=true;
+bool queueBusy;
+uint16_t silentRegister;
+unsigned measurementDelay;
+unsigned long replyReadyAt;
 uint8_t manufacturer=0x41, wrs=0x26;
 std::map<uint16_t,uint16_t> registers={
   {363,1},{270,0},{31,200},{644,750},{10816,450},{10075,3},{385,650},{19,500},{10100,5},{12,0xfffd}
@@ -75,18 +79,181 @@ void testPairedTraffic() {
   assert(submissions==afterCommand);
   Boiler::setLinked(flow,false,false);
 }
+
+void finishScan() {
+  for (unsigned ms=0; ms<185000 && Boiler::scanInfo().state==Boiler::ScanState::Running; ms+=50) {
+    cycle(50);
+  }
+  assert(Boiler::scanInfo().state!=Boiler::ScanState::Running);
+}
+
+void checkScanValue(const char* key,float expected) {
+  float actual;
+  assert(Boiler::scanValue(indexOf(key),actual)==Boiler::ScanValue::Available);
+  assert(std::abs(actual-expected)<0.001f);
+}
+
+void waitForScanSample(size_t index) {
+  float value;
+  for (unsigned ms=0; ms<20000 && Boiler::scanValue(index,value)==Boiler::ScanValue::Pending; ms+=50) cycle(50);
+  assert(Boiler::scanValue(index,value)==Boiler::ScanValue::Available);
+}
+
+void testManualScan() {
+  using Boiler::ScanState;
+  using Boiler::ScanValue;
+  const size_t outdoor=indexOf("outdoor");
+  const auto writesBefore=writes.size();
+  const unsigned idsBefore=identificationReads;
+  registers[10100]=5;
+  registers[10068]=12;  // Two views: burner status and fault flag.
+  registers[371]=0x20; // Circulation pump off, diverter in DHW position.
+  registers[10010]=153;
+  registers[12]=0xfffd;
+  registers[22]=0x8000;
+  silentRegister=13; // The boiler never replies for this measurement.
+  reads.clear();
+
+  assert(Boiler::scanInfo().state==ScanState::Idle);
+  assert(Boiler::startScan());
+  float value;
+  assert(Boiler::scanValue(outdoor,value)==ScanValue::Pending);
+  cycle(5000);
+  const auto progress=Boiler::scanInfo();
+  assert(progress.state==ScanState::Running && progress.finished>0);
+  assert(Boiler::startScan()); // A second browser joins the scan already in progress.
+  assert(Boiler::scanInfo().startedAt==progress.startedAt && Boiler::scanInfo().finished==progress.finished);
+  finishScan();
+  silentRegister=0;
+  assert(Boiler::scanInfo().state==ScanState::Complete && Boiler::scanInfo().finished==Boiler::count());
+  assert(identificationReads==idsBefore+1 && writes.size()==writesBefore);
+  // Variant check, then one physical read per distinct register, including aliases.
+  assert(!reads.empty() && reads.front()==363);
+  std::sort(reads.begin(),reads.end());
+  const std::vector<uint16_t> expectedReads={2,3,12,13,14,19,22,31,270,363,367,370,371,385,410,554,633,644,
+                                              10006,10010,10013,10067,10068,10071,10075,10100,10165,10816};
+  assert(reads==expectedReads);
+  checkScanValue("program",5); checkScanValue("enabled",1);
+  checkScanValue("burner_status",12); checkScanValue("burner_fault",1);
+  checkScanValue("pump",0); checkScanValue("valve_dhw",1);
+  checkScanValue("pressure",1.53f); checkScanValue("outdoor",-0.3f);
+  assert(Boiler::scanValue(indexOf("flow"),value)==ScanValue::Unavailable);
+  assert(Boiler::scanValue(indexOf("return"),value)==ScanValue::Unavailable);
+  assert(!Boiler::read(outdoor,value)); // A manual read is not a Loxone mapping.
+  const unsigned afterManual=submissions;
+  cycle(125000); assert(submissions==afterManual);
+
+  // Paired telemetry updates independently of, and does not overwrite, the manual sample.
+  reads.clear();
+  registers[12]=70;
+  Boiler::setLinked(outdoor,true,false);
+  cycle(20000);
+  assert(Boiler::read(outdoor,value) && value==7);
+  checkScanValue("outdoor",-0.3f);
+  assert(std::all_of(reads.begin(),reads.end(),[](uint16_t reg){ return reg==12 || reg==363; }));
+  Boiler::setLinked(outdoor,false,false);
+
+  // Every new scan re-identifies. No signal reads or stale results on a foreign boiler.
+  manufacturer=0x65;
+  reads.clear();
+  assert(Boiler::startScan());
+  assert(Boiler::scanValue(outdoor,value)==ScanValue::Pending);
+  finishScan();
+  assert(Boiler::scanInfo().state==ScanState::Failed && reads.empty());
+  assert(Boiler::scanValue(outdoor,value)==ScanValue::Unavailable);
+  manufacturer=0x41;
+  registers[363]=3;
+  assert(Boiler::startScan());
+  finishScan();
+  assert(Boiler::scanInfo().state==ScanState::Failed && reads==std::vector<uint16_t>{363});
+  assert(writes.size()==writesBefore);
+  registers[363]=1;
+
+  // A busy transport cannot leave the button or the scheduler stuck indefinitely.
+  queueBusy=true;
+  assert(Boiler::startScan());
+  finishScan();
+  assert(Boiler::scanInfo().state==ScanState::Failed);
+  queueBusy=false;
+
+  assert(Boiler::startScan());
+  const size_t first=indexOf("flow_set");
+  waitForScanSample(first);
+  const auto completed=Boiler::scanInfo().finished;
+  assert(completed>0 && completed<Boiler::count());
+  Boiler::cancelScan("OTA");
+  assert(Boiler::scanInfo().state==ScanState::Failed && Boiler::scanInfo().finished==completed);
+  assert(Boiler::scanValue(first,value)==ScanValue::Available);
+  assert(Boiler::scanValue(indexOf("firmware"),value)==ScanValue::Unavailable);
+  const unsigned afterCancel=submissions;
+  cycle(125000); assert(submissions==afterCancel);
+}
+
+void testLiveDuringScan() {
+  const size_t firmware=indexOf("firmware"); // Last row in the profile.
+  registers[410]=430;
+  Boiler::setLinked(firmware,true,false);
+  cycle(20000);
+  float liveValue;
+  assert(Boiler::read(firmware,liveValue) && std::abs(liveValue-4.30f)<0.001f);
+  measurementDelay=2800; // A full sweep takes longer than the 75 s live-data expiry.
+  assert(Boiler::startScan());
+  registers[410]=440;
+  cycle(27000);
+  assert(Boiler::scanInfo().state==Boiler::ScanState::Running);
+  assert(Boiler::read(firmware,liveValue) && std::abs(liveValue-4.40f)<0.001f);
+  checkScanValue("firmware",4.40f); // A normally due paired read serves both views.
+  registers[410]=450;
+  cycle(30000);
+  assert(Boiler::scanInfo().state==Boiler::ScanState::Running);
+  assert(Boiler::read(firmware,liveValue) && std::abs(liveValue-4.50f)<0.001f);
+  checkScanValue("firmware",4.40f); // Later regular samples keep the snapshot intact.
+  finishScan();
+  assert(Boiler::scanInfo().state==Boiler::ScanState::Complete);
+  measurementDelay=0;
+  Boiler::setLinked(firmware,false,false);
+}
+
+void testCommandDuringScan() {
+  using Boiler::ScanState;
+  const size_t program=indexOf("program");
+  Boiler::setLinked(program,false,true);
+  assert(Boiler::startScan());
+  cycle(5500);
+  assert(Boiler::scanInfo().state==ScanState::Running);
+  const auto before=writes.size();
+  assert(Boiler::command(program,3));
+  cycle(6500);
+  assert(Boiler::scanInfo().state==ScanState::Running);
+  assert(writes.size()==before+1 && writes.back().number==10100 && writes.back().value==3);
+  for (unsigned ms=0; ms<2000 && !waiting; ms+=50) cycle(50);
+  assert(waiting && reply.secondary==0x22 && (reply.request[1] | (uint16_t(reply.request[2])<<8))!=10100);
+  assert(Boiler::command(program,5));
+  // The actual bridge cancels commands before removing links when the Miniserver disconnects.
+  Boiler::cancelCommands();
+  Boiler::setLinked(program,false,false);
+  assert(waiting); // Keep the independent, in-flight manual read.
+  finishScan();
+  assert(Boiler::scanInfo().state==ScanState::Complete && writes.size()==before+1);
+  const unsigned after=submissions;
+  cycle(125000); assert(submissions==after);
+}
 }
 bool ebusBegin(uint8_t own) { return own==0x31; }
 void ebusCancel() { waiting=false; }
 bool ebusPassive(EbusResult&) { return false; }
 bool ebusAddressConflict() { return conflict; }
 bool ebusTake(EbusResult& out) {
-  if (!waiting) return false;
+  if (!waiting || clockMs<replyReadyAt) return false;
+  if (silentRegister && reply.primary==0x50 && reply.secondary==0x22 &&
+      silentRegister==(reply.request[1] | (uint16_t(reply.request[2])<<8))) return false;
   out=reply; waiting=false; return true;
 }
 bool ebusRequest(uint8_t dest,uint8_t primary,uint8_t secondary,const uint8_t* data,uint8_t size) {
   assert(!waiting);
+  if (queueBusy) return false;
   waiting=true; reply={}; ++submissions;
+  replyReadyAt=clockMs;
   reply.ok=true; reply.destination=dest; reply.primary=primary; reply.secondary=secondary;
   reply.requestLength=size;
   if (size) memcpy(reply.request,data,size);
@@ -98,6 +265,7 @@ bool ebusRequest(uint8_t dest,uint8_t primary,uint8_t secondary,const uint8_t* d
     uint16_t reg=data[1] | (uint16_t(data[2])<<8);
     if (secondary==0x22) {
       assert(dest==8 && size==3); reads.push_back(reg);
+      if (reg!=363) replyReadyAt+=measurementDelay;
       const std::map<uint16_t,uint8_t> known={{19,0x54},{10075,0x53},{270,0xcd},{10816,0x52},{10100,0xff}};
       if (known.count(reg)) assert(data[0]==known.at(reg));
       uint16_t value=registers.count(reg)?registers.at(reg):0x8000;
@@ -179,5 +347,9 @@ int main() {
   Boiler::setLinked(dhw,false,false); assert(!Boiler::command(dhw,50));
   for (size_t i=0;i<Boiler::count();++i) Boiler::setLinked(i,false,false);
   cycle(); auto before=submissions; cycle(); assert(submissions==before);
+  testManualScan();
+  testLiveDuringScan();
+  testCommandDuringScan();
   conflict=true; assert(strstr(Boiler::status(),"címütközés"));
+  assert(!Boiler::startScan());
 }

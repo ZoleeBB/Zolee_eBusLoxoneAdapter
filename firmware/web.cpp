@@ -5,6 +5,7 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <mbedtls/pkcs5.h>
 #include <mbedtls/platform_util.h>
 #include <memory>
@@ -197,6 +198,7 @@ char bootstrap[33]{}, session[33]{}, csrf[33]{};
 uint32_t issued, lastSeen, lastFailure, rebootAt;
 uint8_t failures;
 bool rebootPending;
+int64_t scanStartedUs;
 
 void token(char (&out)[33]) {
   static const char digits[] = "0123456789abcdef";
@@ -345,7 +347,7 @@ input:not([type=checkbox]),select,textarea{display:block;width:100%;margin-top:.
 textarea{font:13px monospace}input[type=checkbox]{width:1rem;height:1rem;vertical-align:middle}
 button{background:var(--green);color:white;border:0;border-radius:.35rem;padding:.58rem 1rem;font:600 1rem system-ui;cursor:pointer;margin:.3rem .4rem .1rem 0}button:disabled{opacity:.5}
 button.secondary{color:var(--green);background:#e6f0eb}.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:0 .9rem}
-small{display:block;color:#38554b}.point{border-top:1px solid var(--edge);padding:.5rem 0}output{color:var(--green);font-weight:650}[role=status]{display:block;position:sticky;bottom:.6rem;background:#173c34;color:white;border-radius:.45rem;padding:.7rem 1rem}[role=status]:empty,[hidden]{display:none!important}
+small{display:block;color:#38554b}.point{border-top:1px solid var(--edge);padding:.5rem 0}.point h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .75rem}.point output{font-size:.92em;font-variant-numeric:tabular-nums}output{color:var(--green);font-weight:650}[role=status]{display:block;position:sticky;bottom:.6rem;background:#173c34;color:white;border-radius:.45rem;padding:.7rem 1rem}[role=status]:empty,[hidden]{display:none!important}
 )CSS";
 const char portalPage[] PROGMEM = R"HTML(<!doctype html><html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wi-Fi beállítása</title><link rel="stylesheet" href="/style.css"><script defer src="/portal.js"></script></head><body><header><b>Zolee eBUS · Loxone</b></header><main><section><h1>Wi-Fi beállítása</h1><p>Válaszd ki az otthoni 2,4 GHz-es hálózatot. A sikeres próbakapcsolat után az adapter menti a beállítást és újraindul.</p><form id="wifi"><label>Elérhető hálózatok<select id="networks"><option value="">Hálózat keresése…</option></select></label><button type="button" class="secondary" id="rescan">Hálózatlista frissítése</button><label>Hálózat neve (SSID)<input id="ssid" name="ssid" required maxlength="32" autocomplete="off"></label><label>Wi-Fi-jelszó<input name="password" maxlength="64" type="password" autocomplete="new-password"></label><button>Kapcsolódás és mentés</button></form></section><div role="status" id="notice"></div></main></body></html>)HTML";
 const char portalJs[] PROGMEM = R"JS(
@@ -384,19 +386,26 @@ const char adminPage[] PROGMEM = R"HTML(<!doctype html><html lang="hu"><head><me
 <div id="admin" hidden><section><h1>Adapter állapota</h1><div class="row"><div><small>Hálózat</small><output id="connection"></output></div><div><small>Miniserver</small><output id="miniserver"></output></div><div><small>eBUS</small><output id="bus"></output></div></div><button id="logout" class="secondary">Kijelentkezés</button></section>
 <section><h2>Hálózat és pontos idő</h2><form id="network"><label><input type="checkbox" name="dhcp"> Automatikus IP-cím (DHCP)</label><div class="row" id="staticFields"><label>IP-cím<input name="ip"></label><label>Alhálózati maszk<input name="mask"></label><label>Átjáró<input name="gateway"></label><label>DNS-kiszolgáló<input name="dns"></label></div><label>Helyi NTP-kiszolgáló (opcionális IPv4-cím)<input name="ntp"></label><label><input type="checkbox" name="publicNtp"> Külső NTP engedélyezése tartalékként</label><button>Hálózat mentése és újraindítás</button></form></section>
 <section><h2>Loxone Miniserver</h2><form id="loxone"><div class="row"><label>Név vagy IP-cím<input name="host" maxlength="127"></label><label>WSS-port<input name="port" type="number" min="1" max="65535" required></label></div><div class="row"><label>Felhasználónév<input name="user" maxlength="64" autocomplete="off"></label><label>Új Miniserver-jelszó<input name="password" type="password" maxlength="128" autocomplete="new-password"><small>Üresen a tárolt jelszó marad érvényben.</small></label></div><label>Megbízható CA-tanúsítvány (PEM)<textarea name="ca" rows="4" maxlength="4096" spellcheck="false"></textarea></label>
-<h3>Kazán és Loxone közötti értékpárok</h3><p>Az üres UUID kikapcsolja az adott irányt. A kazán visszajelzése egy Loxone virtuális bemenetre küldhető. Vezérléshez egy ettől különálló Loxone állapot UUID-je szükséges.</p><label>Választás a Loxone projektből (opcionális)<input id="structure" type="file" accept=".json,application/json"><small>A LoxAPP3.json fájlt a böngésződ olvassa be. Az ESP32-re csak a kiválasztott UUID-k kerülnek.</small></label><small id="pickerStatus"></small><datalist id="inputUUIDs"></datalist><datalist id="stateUUIDs"></datalist><div id="points"></div><button>Loxone-beállítások mentése és újraindítás</button></form></section>
+<h3>Kazán és Loxone közötti értékpárok</h3><p>Az üres UUID kikapcsolja az adott irányt. A kazán visszajelzése egy Loxone virtuális bemenetre küldhető. Vezérléshez egy ettől különálló Loxone állapot UUID-je szükséges.</p><label>Választás a Loxone projektből (opcionális)<input id="structure" type="file" accept=".json,application/json"><small>A LoxAPP3.json fájlt a böngésződ olvassa be. Az ESP32-re csak a kiválasztott UUID-k kerülnek.</small></label><small id="pickerStatus"></small><datalist id="inputUUIDs"></datalist><datalist id="stateUUIDs"></datalist><button type="button" class="secondary" id="readBoiler" aria-describedby="scanNote">Kazán olvasása</button><small id="scanNote" aria-live="polite">Egyszer végigolvassa az összes adatpontot, a párosítatlanokat is.</small><div id="points"></div><button>Loxone-beállítások mentése és újraindítás</button></form></section>
 <section><h2>Firmware-frissítés</h2><p>Telepített verzió: <output id="version"></output><br>Frissítés állapota: <output id="otaStatus"></output></p><form id="updates"><label><input type="checkbox" name="nightly"> GitHub-kiadások ellenőrzése és telepítése éjfélkor (budapesti idő)</label><button class="secondary">Ütemezés mentése</button></form><form id="upload"><label>Kézi frissítőcsomag (.ota)<input required type="file" name="firmware" accept=".ota"></label><button>Csomag telepítése és újraindítás</button></form></section></div><div role="status" id="notice"></div></main></body></html>)HTML";
 
 const char adminJs[] PROGMEM = R"JS(
 const $=id=>document.getElementById(id);
 let csrf='',busy=false,signedIn=false;
+let statusTimer,statusPending=false,scanPosting=false,scanActive=false,scanRevision=0;
 const msg=s=>{$('notice').textContent=s};
-async function request(path,data,upload=false){
+async function request(path,data,upload=false,signal){
   const init=data?{method:'POST',headers:{'X-Adapter-Request':'1','X-CSRF-Token':csrf},body:upload?data:new URLSearchParams(data)}:{};
   if(upload)init.headers['Content-Type']='application/octet-stream';
+  init.signal=signal;
   const r=await fetch(path,init);const j=await r.json();
   if(!r.ok){if(r.status===403&&signedIn){signedIn=false;showPanels(false,false);}
     throw Error(j.message || 'A kérés sikertelen.');}return j;
+}
+async function readRequest(path,data=null){
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);
+ try{return await request(path,data,false,controller.signal);}
+ finally{clearTimeout(timeout);}
 }
 function showPanels(auth,first){$('admin').hidden=!auth;$('loginPanel').hidden=auth;$('codeField').hidden=!first;
   $('login').elements.code.required=first;$('loginTitle').textContent=first?'Adminisztrátori jelszó létrehozása':'Bejelentkezés';
@@ -433,7 +442,7 @@ $('structure').onchange=async e=>{
   finally{e.target.value='';}
 };
 function drawPoint(p){const box=document.createElement('div'), head=document.createElement('h3'), val=document.createElement('output'), row=document.createElement('div');
-  box.className='point';head.textContent=p.label+' ';val.id='v_'+p.key;row.className='row';
+  box.className='point';head.textContent=p.label+' ';val.id='v_'+p.key;val.setAttribute('aria-live','off');val.textContent='—';row.className='row';
   head.append(val);row.append(field('a_'+p.key,'Kazán → Loxone · virtuális bemenet UUID',p.action));
   if(p.writable)row.append(field('s_'+p.key,'Loxone → kazán · állapot UUID',p.state));box.append(head,row);return box;}
 function staticFields(){$('staticFields').hidden=$('network').elements.dhcp.checked;}
@@ -443,16 +452,71 @@ async function config(){const c=await request('/api/config'), n=$('network').ele
  for(const k of ['dhcp','publicNtp'])n[k].checked=c.network[k];staticFields();
  for(const k of ['host','user','port','ca'])l[k].value=c.loxone[k];l.password.value='';
  $('points').replaceChildren(...c.points.map(drawPoint));$('updates').elements.nightly.checked=c.nightly;}
-async function refreshLiveStatus(){if(!signedIn||busy||document.hidden)return;
- try{const s=await request('/api/status');$('connection').textContent=s.connection+' · '+s.address;
+function scheduleStatus(delay){
+ clearTimeout(statusTimer);
+ if(signedIn && !document.hidden)statusTimer=setTimeout(refreshLiveStatus,delay);
+}
+function showReading(v){
+ const out=$('v_'+v.key);if(!out)return;
+ const format=n=>String(n)+(v.unit?' '+v.unit:'');
+ out.dataset.live=String(v.value!==null);
+ if(v.value!==null)out.textContent='Élő · '+format(v.value);
+ else if(typeof v.manual==='number')out.textContent='Kézi · '+format(v.manual);
+ else if(v.manual==='pending')out.textContent='Kiolvasásra vár…';
+ else if(v.manual==='unavailable')out.textContent='Nincs kiolvasott érték';
+ else out.textContent='—';
+}
+function showScan(scan,values){
+ scanActive=scan.state==='running';
+ $('readBoiler').disabled=scanActive||scanPosting;
+ let note='Egyszer végigolvassa az összes adatpontot, a párosítatlanokat is.';
+ if(scan.state!=='idle'){
+   const when=new Date(Date.now()-1000*scan.age).toLocaleString('hu-HU',{dateStyle:'short',timeStyle:'medium'});
+   if(scanActive)note='Kiolvasás folyamatban · '+scan.finished+'/'+scan.total;
+   else if(scan.state==='complete')note='Kiolvasás befejezve · '+scan.finished+'/'+scan.total;
+   else note='A kiolvasás megszakadt · '+scan.finished+'/'+scan.total;
+   note+=' · Indítás: '+when;
+   if(scan.state==='failed' && scan.message)note+=' · '+scan.message;
+   if(scan.state==='complete'){
+     const missing=values.filter(v=>v.manual==='unavailable').length;
+     if(missing)note+=' · '+missing+' adatpontnál nincs érték';
+   }
+ }
+ $('scanNote').textContent=note;
+}
+async function refreshLiveStatus(){
+ if(!signedIn||document.hidden||statusPending)return;
+ if(busy||scanPosting){scheduleStatus(1000);return;}
+ statusPending=true;
+ const revision=scanRevision;
+ try{const s=await readRequest('/api/status');
+ if(revision!==scanRevision)return;
+ $('connection').textContent=s.connection+' · '+s.address;
  $('miniserver').textContent=s.loxone;$('bus').textContent=s.boiler;
  $('otaStatus').textContent=s.ota;$('version').textContent=s.version;
- for(const v of s.values){const e=$('v_'+v.key);if(e)e.textContent=v.value===null?'—':v.value+' '+v.unit;}
- }catch(e){msg(e.message);}}
+ showScan(s.scan,s.values);for(const v of s.values)showReading(v);
+ }catch(e){
+   if(signedIn){
+     $('scanNote').textContent='Az adapter állapota nem érhető el. Újrapróbálkozás…';
+     for(const out of $('points').querySelectorAll('output[data-live="true"]')){
+       out.textContent='Nincs friss adat';out.dataset.live='false';
+     }
+   }else msg(e.message);
+ }finally{statusPending=false;scheduleStatus(revision!==scanRevision?0:(scanActive?2000:10000));}
+}
+$('readBoiler').onclick=async()=>{
+ if(!signedIn||busy||scanActive||scanPosting)return;
+ ++scanRevision;scanPosting=true;$('readBoiler').disabled=true;
+ try{await readRequest('/api/boiler/read',{});msg('');scanActive=true;
+   $('scanNote').textContent='A kézi kiolvasás elindult.';}
+ catch(e){msg(e.message);}
+ finally{scanPosting=false;$('readBoiler').disabled=scanActive;scheduleStatus(0);}
+};
+document.addEventListener('visibilitychange',()=>scheduleStatus(0));
 async function init(){const s=await request('/api/session');csrf=s.csrf||'';signedIn=s.auth;
  showPanels(s.auth,s.setup);if(s.auth){await config();await refreshLiveStatus();}}
 function form(id,fn){$(id).onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;
- const b=e.submitter||e.target.querySelector('button');b.disabled=true;msg('Feldolgozás…');
+ const b=e.submitter||e.target.querySelector('button:not([type="button"])');b.disabled=true;msg('Feldolgozás…');
  try{await fn(new FormData(e.target));}catch(err){msg(err.message);}finally{busy=false;b.disabled=false;}};}
 form('login',async data=>{await request('/api/login',data);$('login').reset();msg('');await init();setTimeout(refreshLiveStatus,100);});
 $('logout').onclick=async()=>{try{await request('/api/logout',{});location.reload();}catch(e){msg(e.message);}};
@@ -460,7 +524,7 @@ form('network',async data=>msg((await request('/api/network',data)).message));
 form('loxone',async data=>msg((await request('/api/loxone',data)).message));
 form('updates',async data=>msg((await request('/api/updates',data)).message));
 form('upload',async data=>{msg('Frissítőcsomag feltöltése…');msg((await request('/api/upload',data.get('firmware'),true)).message);});
-init().catch(e=>msg(e.message));setInterval(refreshLiveStatus,12000);
+init().catch(e=>msg(e.message));
 )JS";
 
 void page(const char* body, const char* type) {
@@ -502,23 +566,70 @@ void settings() {
   http.sendContent("]}");
   http.sendContent("");
 }
+const char* scanStateName(Boiler::ScanState state) {
+  switch (state) {
+    case Boiler::ScanState::Idle: return "idle";
+    case Boiler::ScanState::Running: return "running";
+    case Boiler::ScanState::Complete: return "complete";
+    case Boiler::ScanState::Failed: return "failed";
+  }
+  return "failed";
+}
+void startBoilerRead() {
+  if (!requireAdmin(true)) return;
+  if (AdapterOta::updating() || rebootPending)
+    return reply(409, "Frissítés vagy újraindítás közben a kazán olvasása szünetel.");
+  if (Boiler::scanInfo().state != Boiler::ScanState::Running)
+    scanStartedUs = esp_timer_get_time();
+  if (!Boiler::startScan()) {
+    const char* reason = Boiler::scanInfo().message;
+    return reply(409, reason ? reason : "Az eBUS-kiolvasás nem indítható el.");
+  }
+  reply(202, "A kézi kiolvasás folyamatban van.");
+}
 void status() {
   if (!requireAdmin()) return;
   responseHeaders();
   http.setContentLength(CONTENT_LENGTH_UNKNOWN);
   http.send(200,"application/json","");
+  const auto scan = Boiler::scanInfo();
+  const uint32_t age = scanStartedUs ? (esp_timer_get_time() - scanStartedUs) / 1000000 : 0;
   http.sendContent(String("{\"address\":") + quote(AdapterNet::address().c_str()) +
     ",\"connection\":" + quote(AdapterNet::wired() ? "Ethernet" : "Wi-Fi") +
     ",\"loxone\":" + quote(Loxone::status()) + ",\"boiler\":" + quote(Boiler::status()) +
-    ",\"version\":" + String(AdapterOta::version()) + ",\"ota\":" + quote(AdapterOta::status()) + ",\"values\":[");
+    ",\"version\":" + String(AdapterOta::version()) + ",\"ota\":" + quote(AdapterOta::status()) +
+    ",\"scan\":{\"state\":" + quote(scanStateName(scan.state)) + ",\"finished\":" + String(scan.finished) +
+    ",\"total\":" + String(Boiler::count()) + ",\"message\":" + quote(scan.message ? scan.message : "") +
+    ",\"age\":" + String(age) + "},\"values\":[");
+  // Send several rows per HTTP chunk; never allocate a full page of measurements.
+  String rows;
+  rows.reserve(512);
   for (size_t i = 0; i < Boiler::count(); ++i) {
     const auto& p = Boiler::point(i);
-    float value;
+    float value = 0, manual = 0;
     const bool fresh = Boiler::read(i,value) && isfinite(value);
-    http.sendContent(String(i ? ",{" : "{") + "\"key\":" + quote(p.key) + ",\"unit\":" + quote(p.unit) +
-      ",\"value\":" + (fresh ? String(value,2) : String("null")) + "}");
+    rows += i ? ",{\"key\":" : "{\"key\":";
+    rows += quote(p.key);
+    rows += ",\"unit\":";
+    rows += quote(p.unit);
+    rows += ",\"value\":";
+    rows += fresh ? String(value,2) : String("null");
+    rows += ",\"manual\":";
+    if (scan.state == Boiler::ScanState::Idle) rows += "null";
+    else {
+      const auto result = Boiler::scanValue(i,manual);
+      if (result == Boiler::ScanValue::Available && isfinite(manual)) rows += String(manual,2);
+      else if (result == Boiler::ScanValue::Pending) rows += "\"pending\"";
+      else rows += "\"unavailable\"";
+    }
+    rows += '}';
+    if (rows.length() >= 384) {
+      http.sendContent(rows);
+      rows.remove(0);
+    }
   }
-  http.sendContent("]}");
+  rows += "]}";
+  http.sendContent(rows);
   http.sendContent("");
 }
 template<size_t N> bool copyArg(const String& name, char (&dest)[N]) {
@@ -639,6 +750,7 @@ void begin() {
   });
   http.on("/api/config",HTTP_GET,settings);
   http.on("/api/status",HTTP_GET,status);
+  http.on("/api/boiler/read",HTTP_POST,startBoilerRead);
   http.on("/api/network",HTTP_POST,[]{
     if (!requireAdmin(true)) return;
     if (!AdapterNet::saveAddress(http.hasArg("dhcp"),http.arg("ip"),http.arg("gateway"),http.arg("mask"),

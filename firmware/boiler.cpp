@@ -66,8 +66,19 @@ struct Sample {
   float value;
 };
 Sample samples[N]{};
-enum class Stage { Idle, Identify, Variant, Poll, Guard, Before, Write, Verify };
+enum class Stage { Idle, Identify, Variant, Poll, Guard, Before, Write, Verify,
+                   ScanIdentify, ScanVariant, ScanRead };
 Stage flight = Stage::Idle, next = Stage::Idle;
+Stage nextScan = Stage::ScanIdentify;
+ScanInfo scan{ScanState::Idle,0,"Még nem volt kézi kiolvasás",0};
+ScanValue scanValues[N]{};
+float scanNumbers[N]{};
+size_t scanCursor;
+bool pollBetweenScanReads;
+bool scanning() { return scan.state==ScanState::Running; }
+bool scanFlight(Stage op) { return op==Stage::ScanIdentify || op==Stage::ScanVariant || op==Stage::ScanRead; }
+bool identityRequest(Stage op) { return op==Stage::Identify || op==Stage::ScanIdentify; }
+bool variantRequest(Stage op) { return op==Stage::Variant || op==Stage::ScanVariant; }
 bool ready, identified, hasLinks, hasTelemetry, conflictLatched;
 uint32_t lastIdent, lastBus, started, jobSince;
 uint16_t wireRegister, desired;
@@ -101,20 +112,33 @@ bool word(const EbusResult& r,uint16_t& v) {
   v=uint16_t(r.reply[0]) | (uint16_t(r.reply[1])<<8);
   return v!=0x8000; // WOLF's absent sensor sentinel
 }
-void store(uint16_t reg,uint16_t v,uint32_t now) {
+void store(uint16_t reg,uint16_t v,uint32_t now,bool valid=true,bool manual=false) {
   for (size_t i=0;i<N;++i) {
     auto& s=samples[i];
     const auto& d=regs[i];
-    if (d.number!=reg || (!s.telemetry && !s.commands)) continue;
-    if ((reg==ProgramRegister && !programme(v)) || (v==0xffff && d.kind!=Kind::Signed)) { s.valid=false; continue; }
-    switch (d.kind) {
-      case Kind::Bit: s.value=(v>>d.scale)&1; break;
-      case Kind::Enabled: s.value=v==Standby?0:1; break;
-      case Kind::Fault: s.value=v==12?1:0; break;
-      case Kind::Unsigned: s.value=float(v)/d.scale; break;
-      case Kind::Signed: s.value=float(int16_t(v))/d.scale; break;
+    const bool paired=s.telemetry || s.commands;
+    if (d.number!=reg || (!paired && !manual)) continue;
+    const bool available=valid && (reg!=ProgramRegister || programme(v)) && (v!=0xffff || d.kind==Kind::Signed);
+    float value=0;
+    if (available) {
+      switch (d.kind) {
+        case Kind::Bit: value=(v>>d.scale)&1; break;
+        case Kind::Enabled: value=v==Standby?0:1; break;
+        case Kind::Fault: value=v==12?1:0; break;
+        case Kind::Unsigned: value=float(v)/d.scale; break;
+        case Kind::Signed: value=float(int16_t(v))/d.scale; break;
+      }
     }
-    s.valid=true; s.measured=now; s.polled=now;
+    if (paired) {
+      s.valid=available;
+      if (available || manual) s.polled=now;
+      if (available) { s.value=value; s.measured=now; }
+    }
+    if (manual) {
+      scanValues[i]=available?ScanValue::Available:ScanValue::Unavailable;
+      scanNumbers[i]=value;
+      ++scan.finished;
+    }
   }
 }
 bool isFgb(const EbusResult& r) {
@@ -139,7 +163,7 @@ const char* guardError(uint16_t number,uint16_t value) {
 bool submit(Stage op,uint16_t reg,uint32_t now) {
   uint8_t data[9]={checksum(reg),uint8_t(reg),uint8_t(reg>>8)};
   bool accepted;
-  if (op==Stage::Identify) accepted=ebusRequest(Slave,7,4,nullptr,0);
+  if (identityRequest(op)) accepted=ebusRequest(Slave,7,4,nullptr,0);
   else if (op==Stage::Write) {
     data[0]=0;
     data[3]=uint8_t(desired); data[4]=uint8_t(desired>>8);
@@ -152,7 +176,7 @@ bool submit(Stage op,uint16_t reg,uint32_t now) {
   return true;
 }
 bool matches(Stage op,const EbusResult& r) {
-  if (op==Stage::Identify) return r.destination==Slave && r.primary==7 && r.secondary==4 && !r.requestLength;
+  if (identityRequest(op)) return r.destination==Slave && r.primary==7 && r.secondary==4 && !r.requestLength;
   const bool write=op==Stage::Write;
   return r.destination==(write?Master:Slave) && r.primary==0x50 && r.secondary==(write?0x23:0x22) &&
     r.requestLength==(write?9:3) && r.request[0]==(write?0:checksum(wireRegister)) &&
@@ -164,7 +188,7 @@ void complete(const EbusResult& r,uint32_t now) {
   lastBus=now;
   uint16_t v=0;
   const bool ok=r.ok && matches(op,r);
-  if (op==Stage::Identify) {
+  if (identityRequest(op)) {
     if (!ok || !isFgb(r)) {
       invalidate(); lastIdent=now;
       if (ok && r.replyLength==10) {
@@ -172,9 +196,12 @@ void complete(const EbusResult& r,uint32_t now) {
           r.reply[0],r.reply[1],r.reply[2],r.reply[3],r.reply[4],r.reply[5]);
         busText=identityText;
       } else busText="Nincs érvényes 0x08 kazánazonosító";
+      cancelScan("A WOLF FGB nem azonosítható");
       dropJob("Parancs elvetve: a Wolf FGB nem azonosítható"); return;
     }
-    next=Stage::Variant; return;
+    if (op==Stage::ScanIdentify) nextScan=Stage::ScanVariant;
+    else next=Stage::Variant;
+    return;
   }
   if (op==Stage::Write) {
     // An ACK can be lost after the boiler has acted. Read back once; never resend.
@@ -182,21 +209,36 @@ void complete(const EbusResult& r,uint32_t now) {
     note(ok?"A parancs visszaolvasásra vár":"Hiányzó nyugta: a beállítás visszaolvasásra vár");
     return;
   }
-  if (!ok || !word(r,v)) {
-    if (op==Stage::Variant) { invalidate(); lastIdent=now; busText="A 28 kW-os változat nem azonosítható"; }
+  const bool valid=ok && word(r,v);
+  if (op==Stage::ScanRead) {
+    store(wireRegister,v,now,valid,true);
+    if (scan.finished==N) {
+      scan.state=ScanState::Complete;
+      scan.message="A kézi kiolvasás befejeződött";
+      if (!hasTelemetry) ebusCancel();
+    }
+    return;
+  }
+  if (!valid) {
+    if (variantRequest(op)) {
+      invalidate(); lastIdent=now; busText="A 28 kW-os változat nem azonosítható";
+      cancelScan(busText);
+    }
     if (op==Stage::Poll) {
       for (size_t i=0;i<N;++i) if (regs[i].number==wireRegister) samples[i].valid=false;
     }
     dropJob(op==Stage::Verify?"A kiadott parancs eredménye nem ellenőrizhető":"Hiányzó vagy érvénytelen regiszterválasz"); return;
   }
-  if (op==Stage::Variant) {
+  if (variantRequest(op)) {
     lastIdent=now;
     if (v!=1 && v!=2) {
       invalidate(); busText="Más kazántípus: az FGB-28 profil inaktív";
+      cancelScan(busText);
       dropJob("Parancs elvetve: a kazán nem 28 kW-os FGB"); return;
     }
     identified=true; busText="Wolf FGB-28 azonosítva";
-    next=active==NoPoint?Stage::Idle:Stage::Guard;
+    if (op==Stage::ScanVariant) nextScan=Stage::ScanRead;
+    else next=active==NoPoint?Stage::Idle:Stage::Guard;
     return;
   }
   store(wireRegister,v,now);
@@ -253,8 +295,8 @@ void setLinked(size_t i,bool telemetry,bool commands) {
   } else if (hasTelemetry && !anyTelemetry && active==NoPoint) {
     // The last feedback mapping went away during a possible background probe.
     // Keep queued commands; each one will perform its own identification.
-    ebusCancel();
-    flight=next=Stage::Idle;
+    if (!scanFlight(flight)) { ebusCancel(); flight=Stage::Idle; }
+    next=Stage::Idle;
   }
   hasLinks=any;
   hasTelemetry=anyTelemetry;
@@ -262,6 +304,33 @@ void setLinked(size_t i,bool telemetry,bool commands) {
 bool read(size_t i,float& value) {
   if (i>=N || !samples[i].telemetry || !identified || !samples[i].valid || elapsed(millis(),samples[i].measured,MaxAge)) return false;
   value=samples[i].value; return true;
+}
+bool startScan() {
+  if (scanning()) return true;
+  for (auto& result:scanValues) result=ScanValue::Pending;
+  scan={ScanState::Running,0,"Kézi kiolvasás folyamatban",static_cast<uint32_t>(millis())};
+  scanCursor=0;
+  nextScan=Stage::ScanIdentify;
+  pollBetweenScanReads=false;
+  if (!ready || conflictLatched || ebusAddressConflict()) {
+    cancelScan(!ready?"Az eBUS illesztő nem indult el":"eBUS címütközés (0x31)");
+    return false;
+  }
+  return true;
+}
+void cancelScan(const char* reason) {
+  if (!scanning()) return;
+  scan.state=ScanState::Failed;
+  scan.message=reason;
+  if (scanFlight(flight)) { ebusCancel(); flight=Stage::Idle; }
+  else if (ready && !hasTelemetry && active==NoPoint && flight==Stage::Idle) ebusCancel();
+  for (auto& result:scanValues) if (result==ScanValue::Pending) result=ScanValue::Unavailable;
+}
+ScanInfo scanInfo() { return scan; }
+ScanValue scanValue(size_t i,float& value) {
+  if (i>=N || scan.state==ScanState::Idle) return ScanValue::Unavailable;
+  if (scanValues[i]==ScanValue::Available) value=scanNumbers[i];
+  return scanValues[i];
 }
 bool command(size_t i,double value) {
   if (i>=N || !samples[i].commands || !ready || conflictLatched || !isfinite(value)) return false;
@@ -282,8 +351,7 @@ bool command(size_t i,double value) {
 void cancelCommands() {
   for (auto& s:samples) s.queued=false;
   // A read may be in flight, or idle SYN generation may still be active.
-  ebusCancel();
-  flight=Stage::Idle;
+  if (!scanFlight(flight)) { ebusCancel(); flight=Stage::Idle; }
   dropJob("A kapcsolat megszűnt, a függő parancs törölve");
   invalidate();
 }
@@ -294,11 +362,13 @@ const char* status() {
   return busText;
 }
 void tick() {
-  if (!ready || !hasLinks || conflictLatched) return;
+  if (!ready || (!hasLinks && !scanning()) || conflictLatched) return;
   if (ebusAddressConflict()) {
+    cancelScan("eBUS címütközés (0x31)");
     cancelCommands(); conflictLatched=true; return;
   }
   const uint32_t now=millis();
+  if (scanning() && elapsed(now,scan.startedAt,180000)) cancelScan("A kézi kiolvasás időkorlátja lejárt");
   EbusResult r{};
   if (ebusTake(r) && flight!=Stage::Idle) complete(r,now);
   // Only process a bounded number of passive observations per loop.
@@ -335,18 +405,31 @@ void tick() {
     else submit(next,next==Stage::Guard?guardNumber():regs[active].number,now);
     return;
   }
-  if (!hasTelemetry) return;
-  if (!identified || elapsed(now,lastIdent,60000)) {
+  if (scanning() && nextScan!=Stage::ScanRead) {
+    submit(nextScan,nextScan==Stage::ScanVariant?363:0,now);
+    return;
+  }
+  if (hasTelemetry && (!identified || elapsed(now,lastIdent,60000))) {
     if (elapsed(now,lastIdent,10000)) submit(Stage::Identify,0,now);
     return;
   }
   if (!elapsed(now,lastBus,1000)) return;
-  for (size_t n=0;n<N;++n) {
-    size_t i=pollCursor; pollCursor=(pollCursor+1)%N;
-    auto& s=samples[i];
-    if (!s.telemetry || !elapsed(now,s.polled,PollAge)) continue;
-    if (submit(Stage::Poll,regs[i].number,now)) s.polled=now;
-    break;
+  if (hasTelemetry && (!scanning() || pollBetweenScanReads)) {
+    for (size_t n=0;n<N;++n) {
+      size_t i=pollCursor; pollCursor=(pollCursor+1)%N;
+      auto& s=samples[i];
+      if (!s.telemetry || !elapsed(now,s.polled,PollAge)) continue;
+      // Service due live points even late in a slow scan. One wire reply
+      // supplies both views if this register is still missing from the snapshot.
+      const Stage op=scanning() && scanValues[i]==ScanValue::Pending?Stage::ScanRead:Stage::Poll;
+      if (submit(op,regs[i].number,now)) s.polled=now;
+      pollBetweenScanReads=false;
+      return;
+    }
+  }
+  if (scanning()) {
+    while (scanCursor<N && scanValues[scanCursor]!=ScanValue::Pending) ++scanCursor;
+    if (scanCursor<N && submit(Stage::ScanRead,regs[scanCursor].number,now)) pollBetweenScanReads=true;
   }
 }
 }

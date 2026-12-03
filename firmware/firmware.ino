@@ -76,6 +76,8 @@ void loop() {
   AdapterWeb::tick();
   const bool online = AdapterNet::connected();
   AdapterOta::tick(online, AdapterWeb::nightlyEnabled());
-  serviceBridge(online && !AdapterOta::updating());
+  const bool updating = AdapterOta::updating();
+  if (updating) Boiler::cancelScan("A kézi kiolvasás firmware-frissítés miatt megszakadt.");
+  serviceBridge(online && !updating);
   delay(2);
 }

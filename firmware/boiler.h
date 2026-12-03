@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 namespace Boiler {
 struct Point {
@@ -18,6 +19,20 @@ void begin();
 void tick();
 void setLinked(size_t index, bool telemetry, bool commands);
 bool read(size_t index, float& value);
+enum class ScanState : uint8_t { Idle, Running, Complete, Failed };
+enum class ScanValue : uint8_t { Pending, Available, Unavailable };
+struct ScanInfo {
+  ScanState state;
+  size_t finished;
+  const char* message;
+  uint32_t startedAt;
+};
+// One RAM-only snapshot, independent of Loxone mappings. Repeated starts while
+// running share the same scan. Cancellation reasons must have static lifetime.
+bool startScan();
+void cancelScan(const char* reason);
+ScanInfo scanInfo();
+ScanValue scanValue(size_t index, float& value);
 // Accepted changes are checked against the live boiler and then read back.
 bool command(size_t index, double value);
 void cancelCommands();

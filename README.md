@@ -88,12 +88,20 @@ Az üres mező kikapcsolja az adott irányt. A parancshoz és a visszajelzéshez
 
 | Loxone-párosítás | Az adapter által indított eBUS-forgalom |
 | --- | --- |
-| Nincs párosítás, vagy megszakadt a Miniserver-kapcsolat | Az adapter leállítja a kazánlekérdezéseket. |
+| Nincs párosítás, vagy megszakadt a Miniserver-kapcsolat | Az automatikus kazánlekérdezések szünetelnek. A webfelületen ilyenkor is indítható egyszeri kézi olvasás. |
 | Csak visszajelzés, például a mért előremenő (`flow`) | A készülék azonosítása után a párosított méréseket frissíti. Ha csak a `flow` van bekötve, a nyomást, a tárolóhőmérsékletet és a többi értéket nem kérdezi. Aktív visszajelzésnél percenként ellenőrzi a készülékazonosítót és a teljesítményváltozatot. |
 | Csak parancs, például a tároló célértéke (`dhw_set`) | Két parancs között nincs rendszeres lekérdezés. Loxone-értékváltozáskor az adapter azonosítja a kazánt, ellenőrzi az adott parancs feltételeit és a jelenlegi értéket. Csak eltéréskor ír, majd visszaolvassa az eredményt. |
 | Visszajelzés és parancs együtt | A visszajelzésre párosított pontokat rendszeresen olvassa. A csak parancsokhoz szükséges ellenőrzéseket a parancs végrehajtásakor végzi el. |
 
-Ugyanazt a mérést az adapter leghamarabb 15 másodperc után kéri újra. Ha más buszrésztvevő időközben lekérte az értéket, a válaszából frissíti a párosított pontot. A webes állapotoldal megnyitása a tárolt mintákat jeleníti meg. A buszon egyszerre egy saját kérés lehet folyamatban. Írásnál hiányzó nyugta esetén is a visszaolvasás alapján dönt az adapter, és az állapotoldalon jelzi az eredményt.
+Az automatikus frissítés ugyanazt a mérést leghamarabb 15 másodperc után kéri újra. Ha más buszrésztvevő időközben lekérte az értéket, a válaszából frissíti a párosított pontot. A webes állapotoldal megnyitása a tárolt mintákat jeleníti meg. A buszon egyszerre egy saját kérés lehet folyamatban. Írásnál hiányzó nyugta esetén is a visszaolvasás alapján dönt az adapter, és az állapotoldalon jelzi az eredményt.
+
+### Kézi kiolvasás párosítás előtt
+
+Nyisd meg a helyi adminoldalon a **Kazán és Loxone közötti értékpárok** részt, és nyomd meg a **Kazán olvasása** gombot. Ehhez elegendő, hogy az adapter elérje a kazánt, a Miniserver beállításai és az UUID-k üresen maradhatnak. Az adapter azonosítja a készüléket, majd sorban kiolvassa a 30 adatpontot. Az azonos regiszterből származó értékekhez egyetlen buszkérés elég. Ilyen például a háromállású `program` és a korábbi `enabled` visszajelzés.
+
+Az eredmények a megfelelő párosítási sorok mellett jelennek meg. A felület megkülönbözteti az **élő** visszajelzést és a **kézi olvasáskor** rögzített értéket. A hiányzó vagy hibás válasz külön jelzést kap, így például egy elérhetetlen nyomásérték nem keverhető össze a 0 barral. A kézi olvasás csak lekérdezéseket indít. Egy következő olvasás lecseréli az előző kézi eredményt, újraindításkor pedig a kézi eredmények törlődnek.
+
+A folyamatjelző mutatja, hány adatpontot dolgozott fel az adapter. Válaszoló kazánnal, egyéb forgalom nélkül a 27 különböző adatregiszter kiolvasása körülbelül fél perc. Egy újabb kattintás a folyamatban lévő olvasáshoz csatlakozik. Közben a Loxone-vezérlés elsőbbséget kap. Három perc elteltével vagy firmware-frissítés indulásakor a kiolvasás leáll, az addig megkapott eredmények megmaradnak a RAM-ban az újraindításig vagy a következő olvasásig.
 
 ### A 30 párosítható adatpont
 
@@ -107,7 +115,7 @@ Ugyanazt a mérést az adapter leghamarabb 15 másodperc után kéri újra. Ha m
 | Vízoldal és kapcsolójelek | `pressure` (rendszernyomás), `pump`, `pump_speed`, `valve_dhw`, `thermostat`, `limiter_ok` |
 | Készülékadat | `firmware` (a kazán szoftververziója) |
 
-Az adminoldal a hiányzó vagy elévült mérésnél üres értéket mutat. Érvényes mintát a párosított visszajelzéshez továbbít. A regiszterszámok, egységek és átváltások a [kazánprofilban](firmware/boiler.cpp) találhatók.
+A Loxone-ba a visszajelzéshez párosított pontok érvényes, friss értékei kerülnek. A regiszterszámok, egységek és átváltások a [kazánprofilban](firmware/boiler.cpp) találhatók.
 
 ### Mit érdemes bekötni a Loxone-ba?
 
@@ -128,6 +136,12 @@ A szivattyút és a váltószelepet a kazán saját szabályozója működteti. 
 - **Újracsatlakozás.** Kábelkihúzáskor az adapter mentett Wi-Fi esetén arra vált, a LAN visszatérésekor ismét a kábelt használja. A mentett Wi-Fi kapcsolatot 15 másodpercenként próbálja újra. Egy korábban élő LAN-kapcsolat megszakadása önmagában nem nyit nyilvános beállítóhálózatot.
 - **Pontos idő.** A DHCP 42-es opciójában érkezett NTP-kiszolgáló az első. Ennek hiányában az adapter a kézzel megadott NTP-címet választja. Ha egyik sincs és a nyilvános tartalék engedélyezett, a `pool.ntp.org` szolgáltatót keresi. Fix IP-nél például a helyi NAS NTP-címe adható meg.
 - **Teljesen helyi üzem.** Állíts be helyi NTP-kiszolgálót, kapcsold ki a nyilvános NTP-tartalékot és az éjféli GitHub-frissítést. A webfelület összes állománya az adapter flashmemóriájában van. A firmware működéséhez nem kell MQTT, felhőből letöltött buszleírás vagy interneten keresztül elért Miniserver.
+
+### Folyamatos üzem és memória
+
+Az adapter adatpontonként az utolsó élő mintának és a legutóbbi kézi kiolvasás eredményének tart fenn helyet a RAM-ban. A méréseket nem naplózza a flashbe. A passzívan megfigyelt eBUS-üzenetek nyolc férőhelyes körpufferbe kerülnek. A Loxone értékváltozásait a firmware 24 bájtos rekordokban dolgozza fel, az OTA-képet pedig darabokban írja a flashbe. A hálózati kapcsolatoknak és a webes kéréseknek futás közben további, átmeneti memória kell.
+
+Az adapter önállóan újracsatlakozik hálózati vagy Miniserver-kiesés után. Napi ütemezett újraindítás nincs. Az ESP32-C6 megszakításfigyelő watchdogja kezelhet tartósan blokkolt megszakítást. Az alkalmazás főciklusa nincs külön feliratkoztatva a feladatfigyelő watchdogra. A hosszú távú stabilitás ellenőrzéséhez a tényleges összeállításon tartós próba szükséges, ismételt hálózatvesztéssel, újracsatlakozással és kézi kiolvasással. [ESP-IDF watchdogok](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32c6/api-reference/system/wdts.html)
 
 ## Kiadás és frissítés
 
