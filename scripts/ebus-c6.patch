@@ -1,0 +1,373 @@
+diff --git a/include/ebus/controller.hpp b/include/ebus/controller.hpp
+index 0df28c9..8951370 100644
+--- a/include/ebus/controller.hpp
++++ b/include/ebus/controller.hpp
+@@ -85,6 +85,7 @@ class Controller {
+    * startup.
+    */
+   void setSystemInquiry(bool enable);
++  void setSynGeneration(bool enable);
+ 
+   /**
+    * @brief Enables or disables responding with a "Sign of Life" when an inquiry
+diff --git a/include/ebus/detail/protocol_limits.hpp b/include/ebus/detail/protocol_limits.hpp
+index 47a6ff5..267f03e 100644
+--- a/include/ebus/detail/protocol_limits.hpp
++++ b/include/ebus/detail/protocol_limits.hpp
+@@ -5,6 +5,18 @@
+ 
+ #pragma once
+ 
++// Single-boiler build. Keep these shared limits identical in every TU.
++#define EBUS_MINIMAL_DIAGNOSTICS 1
++#define EBUS_HANDLER_HISTORY_SIZE 1
++#define EBUS_REQUEST_HISTORY_SIZE 1
++#define EBUS_UTILIZATION_HISTORY_SIZE 1
++#define EBUS_ERROR_HISTORY_SIZE 2
++#define EBUS_TRACE_HISTORY_SIZE 1
++#define EBUS_MAX_DEVICES 2
++#define EBUS_SCHEDULER_MAX_ITEMS 2
++#define EBUS_POLL_MAX_ITEMS 1
++#define EBUS_BUS_STACK_SIZE 4096
++
+ #include <cstddef>
+ #include <cstdint>
+ 
+diff --git a/src/ebus/app/controller.cpp b/src/ebus/app/controller.cpp
+index ed15b41..7291d54 100644
+--- a/src/ebus/app/controller.cpp
++++ b/src/ebus/app/controller.cpp
+@@ -18,13 +18,13 @@
+ #include <chrono>
+ #include <memory>
+ 
+-#include "app/client_manager.hpp"
++#include <cassert>
+ #include "app/device_manager.hpp"
+ #include "app/device_scanner.hpp"
+ #include "app/poll_manager.hpp"
+ #include "app/reactor.hpp"
+ #include "app/scheduler.hpp"
+-#include "app/telegram_client.hpp"
++
+ #include "core/bus_handler.hpp"
+ #include "core/bus_monitor.hpp"
+ #include "core/handler.hpp"
+@@ -64,9 +64,6 @@ struct Impl {
+ #if EBUS_SIMULATION
+   std::unique_ptr<ebus::VirtualBus> virtual_bus_;
+ #endif
+-  std::unique_ptr<detail::ClientManager> client_manager_;
+-  std::unique_ptr<detail::TelegramClient> telegram_client_;
+-
+   std::atomic<LogLevel> log_level_{LogLevel::error};
+   std::atomic<uint8_t> address_{0xff};
+ 
+@@ -88,13 +85,12 @@ struct Impl {
+   bool isSystemBusy() const;
+ 
+   void dispatchProtocolInfo(const ProtocolInfo& info) {
+-    if (telegram_client_) telegram_client_->onProtocolInfo(info);
+     if (user_protocol_callback_) user_protocol_callback_(info);
+   }
+ 
+   void updateProtocolDispatch() {
+     if (!reactor_) return;
+-    if (telegram_client_ || user_protocol_callback_) {
++    if (user_protocol_callback_) {
+       reactor_->setProtocolCallback(
+           detail::Delegate<void(const ProtocolInfo&)>::bind<
+               Impl, &Impl::dispatchProtocolInfo>(this));
+@@ -122,21 +118,10 @@ bool Controller::start() {
+   detail::platform::LockGuard<detail::platform::RecursiveMutex> lock(
+       impl_->config_mutex_);
+ 
+-  assert(impl_->bus_ && impl_->client_manager_ && impl_->reactor_ &&
++  assert(impl_->bus_ && impl_->reactor_ &&
+          "All subsystems must be initialized before start()");
+ 
+   impl_->bus_->start();
+-  impl_->client_manager_->start(config_.runtime);
+-
+-  if (config_.runtime.network.enable_server) {
+-    impl_->telegram_client_ = std::make_unique<detail::TelegramClient>(
+-        config_.runtime.network.port_telegram,
+-        config_.runtime.network.session_timeout_ms, *this);
+-    if (!impl_->telegram_client_->start()) {
+-      impl_->telegram_client_.reset();
+-      EBUS_LOG_ERROR("[Controller] Failed to start telegram listener");
+-    }
+-  }
+   impl_->updateProtocolDispatch();
+   impl_->reactor_->setTraceCallback(impl_->user_trace_callback_);
+   impl_->reactor_->setLogLevel(impl_->log_level_.load());
+@@ -154,12 +139,9 @@ void Controller::stop() {
+   bool expected = true;
+   if (!impl_->running_.compare_exchange_strong(expected, false)) return;
+ 
+-  if (impl_->telegram_client_) impl_->telegram_client_->stop();
+   impl_->reactor_->stop();
+-  impl_->telegram_client_.reset();
+   impl_->updateProtocolDispatch();
+ 
+-  impl_->client_manager_->stop();
+   impl_->scheduler_->stop();
+   impl_->bus_->stop();
+ }
+@@ -233,6 +215,14 @@ void Controller::setLockCounter(const uint8_t& lock_counter) {
+   }
+ }
+ 
++void Controller::setSynGeneration(bool enable) {
++  detail::platform::LockGuard<detail::platform::RecursiveMutex> lock(
++      impl_->config_mutex_);
++  if (!impl_->configured_.load() || config_.runtime.bus.syn_gen == enable) return;
++  config_.runtime.bus.syn_gen = enable;
++  impl_->bus_->setRuntimeConfig(config_.runtime);
++}
++
+ void Controller::setSystemInquiry(bool enable) {
+   detail::platform::LockGuard<detail::platform::RecursiveMutex> lock(
+       impl_->config_mutex_);
+@@ -276,31 +266,6 @@ void Controller::setLogSink(LogCallback sink) {
+   detail::Logger::getInstance().setSink(std::move(sink));
+ }
+ 
+-void Controller::setSessionTimeout(uint32_t timeout_ms) {
+-  detail::platform::LockGuard<detail::platform::RecursiveMutex> lock(
+-      impl_->config_mutex_);
+-  config_.runtime.network.session_timeout_ms = timeout_ms;
+-  if (impl_->configured_.load())
+-    impl_->client_manager_->setSessionTimeout(timeout_ms);
+-}
+-
+-void Controller::setTransmitTimeout(uint32_t timeout_ms) {
+-  detail::platform::LockGuard<detail::platform::RecursiveMutex> lock(
+-      impl_->config_mutex_);
+-  config_.runtime.network.transmit_timeout_ms = timeout_ms;
+-  if (impl_->configured_.load())
+-    impl_->client_manager_->setTransmitTimeout(timeout_ms);
+-}
+-
+-void Controller::setOutgoingBufferSize(size_t size) {
+-  detail::platform::LockGuard<detail::platform::RecursiveMutex> lock(
+-      impl_->config_mutex_);
+-  config_.runtime.network.outbound_buffer_size = size;
+-  if (impl_->configured_.load()) {
+-    impl_->client_manager_->setOutgoingBufferSize(size);
+-  }
+-}
+-
+ void Controller::setScanOnStartup(bool enable) {
+   detail::platform::LockGuard<detail::platform::RecursiveMutex> lock(
+       impl_->config_mutex_);
+@@ -474,15 +439,6 @@ bool Controller::scanObservedDevices() {
+              : false;
+ }
+ 
+-bool Controller::addClient(int fd, ClientType type) {
+-  return impl_->configured_.load() ? impl_->client_manager_->addClient(fd, type)
+-                                   : false;
+-}
+-
+-void Controller::removeClient(int fd) {
+-  if (impl_->configured_.load()) impl_->client_manager_->removeClient(fd);
+-}
+-
+ bool Controller::isRunning() const noexcept { return impl_->running_.load(); }
+ 
+ bool Controller::isConfigured() const noexcept {
+@@ -650,7 +606,6 @@ void Impl::fetchServiceStatus(ServiceStatus& status) const {
+     status.bus = bus_->fetchStatus();
+     status.bus_handler = bus_handler_->fetchStatus();
+     status.scheduler = scheduler_->fetchStatus();
+-    status.client_manager = client_manager_->fetchStatus();
+     status.device_manager = device_manager_->fetchStatus();
+     status.device_scanner = device_scanner_->fetchStatus();
+     status.poll_manager = poll_manager_->fetchStatus();
+@@ -725,11 +680,6 @@ void Impl::constructMembers(Controller* owner) {
+             bus_handler_.get()));
+   }
+ 
+-  if (!client_manager_) {
+-    client_manager_ = std::make_unique<detail::ClientManager>(
+-        bus_.get(), bus_handler_.get(), request_.get(), bus_monitor_.get());
+-  }
+-
+   // -- 7. Reactor --
+   if (!reactor_) {
+     reactor_ = std::make_unique<detail::Reactor>(
+@@ -768,10 +718,6 @@ void Impl::applyRuntimeConfig(Controller* owner) {
+   owner->setLockCounter(owner->config_.runtime.lock_counter);
+   owner->setWindow(owner->config_.runtime.bus.window_us);
+   owner->setWatchdogTimeout(owner->config_.runtime.bus.watchdog_timeout_ms);
+-  owner->setSessionTimeout(owner->config_.runtime.network.session_timeout_ms);
+-  owner->setTransmitTimeout(owner->config_.runtime.network.transmit_timeout_ms);
+-  owner->setOutgoingBufferSize(
+-      owner->config_.runtime.network.outbound_buffer_size);
+   owner->setScanOnStartup(owner->config_.runtime.device.scan_on_startup);
+   owner->setMaxStartupScans(owner->config_.runtime.device.max_startup_scans);
+   owner->setInitialScanDelay(owner->config_.runtime.device.initial_delay_s);
+@@ -795,8 +741,7 @@ bool Impl::isHandlerBusy() const {
+ }
+ 
+ bool Impl::isSystemBusy() const {
+-  return (handler_ && handler_->isActiveMessagePending()) ||
+-         (client_manager_ && client_manager_->isSessionActive());
++  return handler_ && handler_->isActiveMessagePending();
+ }
+ 
+ }  // namespace ebus
+diff --git a/src/ebus/app/reactor.cpp b/src/ebus/app/reactor.cpp
+index a5f1bee..177a604 100644
+--- a/src/ebus/app/reactor.cpp
++++ b/src/ebus/app/reactor.cpp
+@@ -413,7 +413,7 @@ void Reactor::processPublicEvents() {
+         device_manager_->update({ev.master.data(), ev.master.size()},
+                                 {ev.slave.data(), ev.slave.size()});
+ 
+-      if (device_scanner_ && ev.session_id > 0) {
++      if (device_scanner_ && ev.session_id > 0 && ev.master.size() > 1) {
+         bool is_broadcast = (ev.type == ProtocolEvent::Type::telegram &&
+                              ev.telegram_type == TelegramType::broadcast);
+         if (!is_broadcast) device_scanner_->onScanResult(ev.master[1], true);
+@@ -450,7 +450,7 @@ void Reactor::processPublicEvents() {
+ 
+       error_buffer_.push_back(std::move(entry));
+ 
+-      if (device_scanner_ && ev.session_id > 0) {
++      if (device_scanner_ && ev.session_id > 0 && ev.master.size() > 1) {
+         bool is_broadcast = (ev.type == ProtocolEvent::Type::telegram &&
+                              ev.telegram_type == TelegramType::broadcast);
+         if (!is_broadcast) device_scanner_->onScanResult(ev.master[1], false);
+diff --git a/src/ebus/core/handler.cpp b/src/ebus/core/handler.cpp
+index 6206906..91aae04 100644
+--- a/src/ebus/core/handler.cpp
++++ b/src/ebus/core/handler.cpp
+@@ -311,67 +311,11 @@ void Handler::passiveReceiveMaster(uint8_t byte) {
+           if (bus_monitor_)
+             bus_monitor_->updateHandler([](auto& m) { m.messages_passive++; });
+           callPassiveReset();
+-        } else if (passive_master_[1] == source_address_) {
+-          callWrite(Symbols::ack);
+-          transitionTo(HandlerState::reactive_send_master_positive_acknowledge);
+-        } else if (passive_master_[1] == target_address_) {
+-          passive_slave_.clear();
+-          callOnReactive(passive_telegram_.getMaster(),
+-                         passive_slave_);  // slave_response is modified here
+-
+-          passive_telegram_.createSlave(passive_slave_);
+-          if (passive_telegram_.getSlaveState() == SequenceState::seq_ok) {
+-            passive_slave_ =
+-                passive_telegram_.getSlave();  // Copy the slave response
+-            passive_slave_.push_back(passive_telegram_.getSlaveCRC(), false);
+-            passive_slave_.extend();
+-            callWrite(Symbols::ack);
+-            transitionTo(
+-                HandlerState::reactive_send_master_positive_acknowledge);
+-          } else {
+-            if (bus_monitor_) {
+-              bus_monitor_->updateHandler([](auto& m) { m.error_reactive++; });
+-              if (isDeliberateSilence(
+-                      {passive_master_.data(), passive_master_.size()},
+-                      passive_slave_.size(), source_address_,
+-                      target_address_)) {
+-                bus_monitor_->updateHandler(
+-                    [](auto& m) { m.error_expected_silent++; });
+-              }
+-            }
+-            callOnError(LogLevel::error, ProtocolError::error_reactive_slave,
+-                        passive_telegram_.getSlaveState(),
+-                        {passive_master_.data(), passive_master_.size()},
+-                        {passive_slave_.data(), passive_slave_.size()});
+-            callPassiveReset();
+-            callWrite(Symbols::syn);
+-            transitionTo(HandlerState::release_bus);
+-          }
+         } else {
+           transitionTo(HandlerState::passive_receive_master_acknowledge);
+         }
+       } else {
+-        if (passive_master_[1] == source_address_ ||
+-            passive_master_[1] == target_address_) {
+-          if (bus_monitor_) {
+-            bus_monitor_->updateHandler([](auto& m) { m.error_reactive++; });
+-            if (isDeliberateSilence(
+-                    {passive_master_.data(), passive_master_.size()},
+-                    passive_slave_.size(), source_address_, target_address_)) {
+-              bus_monitor_->updateHandler(
+-                  [](auto& m) { m.error_expected_silent++; });
+-            }
+-          }
+-          callOnError(LogLevel::error, ProtocolError::error_reactive_master,
+-                      passive_telegram_.getMasterState(),
+-                      {passive_master_.data(), passive_master_.size()},
+-                      {passive_slave_.data(), passive_slave_.size()});
+-          passive_telegram_.clear();
+-          passive_master_.clear();
+-          passive_master_dbx_ = 0;
+-          callWrite(Symbols::nak);
+-          transitionTo(HandlerState::reactive_send_master_negative_acknowledge);
+-        } else if (passive_telegram_.getType() == TelegramType::master_master ||
++        if (passive_telegram_.getType() == TelegramType::master_master ||
+                    passive_telegram_.getType() == TelegramType::master_slave) {
+           transitionTo(HandlerState::passive_receive_master_acknowledge);
+         } else {
+@@ -798,8 +742,8 @@ void Handler::activeSendMaster(uint8_t byte) {
+   if (active_master_index_ >= active_master_.size()) {
+     if (active_telegram_.getType() == TelegramType::broadcast) {
+       callOnTelegram(MessageType::active, TelegramType::broadcast,
+-                     {active_master_.data(), active_master_.size()},
+-                     {active_slave_.data(), active_slave_.size()});
++                     {active_telegram_.getMaster().data(),
++                      active_telegram_.getMaster().size()}, {});
+ 
+       if (bus_monitor_)
+         bus_monitor_->updateHandler([](auto& m) { m.messages_active++; });
+@@ -821,8 +765,8 @@ void Handler::activeReceiveMasterAcknowledge(uint8_t byte) {
+   if (byte == Symbols::ack) {
+     if (active_telegram_.getType() == TelegramType::master_master) {
+       callOnTelegram(MessageType::active, TelegramType::master_master,
+-                     {active_master_.data(), active_master_.size()},
+-                     {active_slave_.data(), active_slave_.size()});
++                     {active_telegram_.getMaster().data(),
++                      active_telegram_.getMaster().size()}, {});
+       if (bus_monitor_)
+         bus_monitor_->updateHandler([](auto& m) { m.messages_active++; });
+       callActiveReset();  // Reset active state
+diff --git a/src/ebus/platform/esp/bus_esp.cpp b/src/ebus/platform/esp/bus_esp.cpp
+index 48ca000..b123092 100644
+--- a/src/ebus/platform/esp/bus_esp.cpp
++++ b/src/ebus/platform/esp/bus_esp.cpp
+@@ -16,7 +16,7 @@
+ #include "core/bus_monitor.hpp"
+ #include "core/request.hpp"
+ #include "driver/gpio.h"
+-#include "esp_clk_tree.h"
++#include "soc/soc_caps.h"
+ #include "platform/system.hpp"
+ #include "utils/logger.hpp"
+ 
+@@ -298,9 +298,8 @@ void BusEsp::configureUart() {
+   uart_config.stop_bits = UART_STOP_BITS_1;
+   uart_config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+   uart_config.rx_flow_ctrl_thresh = 0;
+-  uart_config.source_clk = UART_SCLK_APB;
++  uart_config.source_clk = UART_SCLK_DEFAULT;
+   uart_config.flags.allow_pd = false;
+-  uart_config.flags.backup_before_sleep = false;
+ 
+   // Install UART driver with synchronized event queue sizes
+   uart_driver_delete(uart_port_num_);  // Ensure port is clean
+@@ -403,9 +402,9 @@ void BusEsp::identifyGpTimerUnit() {
+   // short delay by rate (the never-started SYN timer stays frozen).
+   timg_dev_t* found_hw = nullptr;
+   uint32_t found_num = 0;
+-  for (uint32_t group = 0; group < TIMG_LL_INST_NUM; ++group) {
++  for (uint32_t group = 0; group < SOC_TIMER_GROUPS; ++group) {
+     timg_dev_t* hw = TIMER_LL_GET_HW(group);
+-    for (uint32_t num = 0; num < TIMG_LL_GPTIMERS_PER_INST; ++num) {
++    for (uint32_t num = 0; num < SOC_TIMER_GROUP_TIMERS_PER_GROUP; ++num) {
+       uint64_t ref0 = 0;
+       ESP_ERROR_CHECK(gptimer_get_raw_count(gp_timer_, &ref0));
+       const uint64_t before = rawCountIr(hw, num);
