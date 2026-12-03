@@ -1,0 +1,5 @@
+/build/
+/.arduino-libraries/
+/.cache/
+*.ota
+__pycache__/
