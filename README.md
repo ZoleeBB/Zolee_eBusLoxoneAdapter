@@ -1,5 +1,7 @@
 # Zolee eBUS – Loxone adapter
 
+![Zolee eBUS × Loxone adapter a WOLF FGB-28 kazánhoz, Ethernet-modullal szerelt ESP32-C6 Stickkel](assets/branding/readme-banner.jpg)
+
 A firmware egy **WOLF FGB-28** kazánt köt össze a helyi **Loxone Gen2 Miniserverrel** az **eBUS Adapter Stick C6** segítségével. A Loxone beállíthatja a kazán előremenő hőmérsékletét, a használati melegvíz (HMV) tárolójának célhőmérsékletét és a kazán programját. A mért értékek és az állapotok visszajelzésként megjelenhetnek a Loxone-ban. A Stick önállóan működik, külön ebusd kiszolgáló nélkül.
 
 [Legújabb kiadás](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest) · [Első telepítés](#első-telepítés) · [Üzemmódok](#üzemmódok) · [Loxone-párosítás](#loxone-párosítás) · [Hibakeresés](#hibakeresés)
@@ -84,6 +86,19 @@ Az üres mező kikapcsolja az adott irányt. A parancshoz és a visszajelzéshez
 | Készülékadat | `firmware` (a kazán szoftververziója) |
 
 Az adminoldal a hiányzó vagy elévült mérésnél üres értéket mutat. Érvényes mintát a párosított visszajelzéshez továbbít. A regiszterszámok, egységek és átváltások a [kazánprofilban](firmware/boiler.cpp) találhatók.
+
+### Mit érdemes bekötni a Loxone-ba?
+
+A külön tárolós, E1 kontaktussal vezérelt FGB-28-nál három önálló beállítást ír a firmware: `flow_set`, `dhw_set` és `program`. A korábbi `enabled` kapcsoló ugyanazt a kazánprogramot állítja. A többi párosítás mérést, állapotot vagy beállítási határt ad vissza.
+
+| Mire vagy kíváncsi? | Mit használj a Loxone-ban? |
+| --- | --- |
+| Fűtést kér a ház, és tényleg fűt a kazán? | A `thermostat` mutatja az E1 termosztát állapotát. Az `operating = 10` fűtési üzemet jelez. A `flame` és a `modulation` az égő tényleges működését mutatja. |
+| Éppen a HMV-tárolót fűti a kazán? | Az `operating = 7` HMV-készítést jelez. A `dhw` a mért tárolóhőmérséklet, a `dhw_set` a beállított cél. A `valve_dhw` a váltószelep helyzetéről ad külön visszajelzést. |
+| Mekkora a fűtővíz hőmérséklet-különbsége? | A Loxone-ban számold ki a `flow − return` különbséget. Mellette a `pump` és a `pump_speed` mutatja, hogy jár-e a kazánköri szivattyú, és milyen fordulatszázalékon. |
+| Milyen jelből készülhet riasztás? | A `pressure` a mért rendszernyomást adja barban. A `burner_fault` bináris égőhibajel. Az előlapon megjelenő konkrét Wolf-hibaszámhoz nincs párosítható adatpont. |
+
+A szivattyút és a váltószelepet a kazán saját szabályozója működteti. A H15 tárolóhiszterézis (mekkora lehűlés után indul újra a tárolófűtés) és a H07 szivattyú-utánfutás szerelői beállítások. Ezekhez a firmware nem ad olvasási vagy írási pontot. [WOLF szerelési útmutató, H07 és H15](https://wolf-hu.eu/wp-content/uploads/szerelesi_utasitasok/fali-kazanok/FGB-%28K%29%20szerel%C3%A9si%20utas%C3%ADt%C3%A1s_3066488_202003.pdf#page=35) · [FGB üzemállapotkódok](https://github.com/vgropp/wolf-registers/blob/68af44fe2461fbe35739d321dfd650cb227c189d/HISTORY.md)
 
 ## Hálózat és idő
 
