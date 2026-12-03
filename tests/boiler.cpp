@@ -1,6 +1,7 @@
 // Build with g++ -std=c++17 -DBOILER_HOST_TEST tests/boiler.cpp firmware/boiler.cpp -o /tmp/wolf-test
 #include "../firmware/boiler.h"
 #include "../firmware/ebus_transport.h"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -31,6 +32,48 @@ void cycle(unsigned ms=16000) {
 }
 void change(size_t id,float value) {
   assert(Boiler::command(id,value)); cycle();
+}
+
+void testPairedTraffic() {
+  const size_t flow=indexOf("flow_set"), outdoor=indexOf("outdoor"), pressure=indexOf("pressure");
+  Boiler::setLinked(flow,false,true);
+  cycle(125000);
+  assert(submissions==0); // A command mapping alone needs no background probe.
+  assert(strstr(Boiler::status(),"Loxone-parancsra vár"));
+
+  Boiler::setLinked(outdoor,true,false);
+  Boiler::setLinked(pressure,true,false);
+  cycle();
+  assert(std::count(reads.begin(),reads.end(),10010)>0);
+  Boiler::setLinked(pressure,false,false);
+  reads.clear();
+  const unsigned initialIds=identificationReads;
+  cycle(125000);
+  assert(identificationReads>=initialIds+2);
+  assert(std::count(reads.begin(),reads.end(),12)>=2);
+  assert(std::all_of(reads.begin(),reads.end(),[](uint16_t reg){ return reg==12 || reg==363; }));
+
+  // Remove the last feedback mapping between a periodic identity and its variant read.
+  const unsigned previousId=identificationReads;
+  for (unsigned ms=0; ms<61000 && identificationReads==previousId; ms+=50) cycle(50);
+  assert(identificationReads==previousId+1);
+  cycle(50);
+  Boiler::setLinked(outdoor,false,false);
+  const unsigned afterUnlink=submissions;
+  cycle(125000);
+  assert(submissions==afterUnlink);
+
+  // On demand, check identity, variant, H54 and limits before comparing the setpoint.
+  reads.clear();
+  const unsigned beforeCommand=identificationReads;
+  change(flow,45);
+  assert(identificationReads==beforeCommand+1);
+  assert(reads==std::vector<uint16_t>({363,270,31,644,10816}));
+  assert(writes.empty()); // Already 45 °C, so no write or readback is needed.
+  const unsigned afterCommand=submissions;
+  cycle(125000);
+  assert(submissions==afterCommand);
+  Boiler::setLinked(flow,false,false);
 }
 }
 bool ebusBegin(uint8_t own) { return own==0x31; }
@@ -73,6 +116,7 @@ bool ebusRequest(uint8_t dest,uint8_t primary,uint8_t secondary,const uint8_t* d
 int main() {
   Boiler::begin(); cycle();
   assert(submissions==0);
+  testPairedTraffic();
   const size_t flow=indexOf("flow_set"),dhw=indexOf("dhw_set"),power=indexOf("enabled"),outdoor=indexOf("outdoor");
   assert(!Boiler::command(flow,50));
   Boiler::setLinked(flow,false,true); Boiler::setLinked(dhw,false,true); Boiler::setLinked(power,true,true);

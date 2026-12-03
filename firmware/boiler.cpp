@@ -68,7 +68,7 @@ struct Sample {
 Sample samples[N]{};
 enum class Stage { Idle, Identify, Variant, Poll, Guard, Before, Write, Verify };
 Stage flight = Stage::Idle, next = Stage::Idle;
-bool ready, identified, hasLinks, conflictLatched;
+bool ready, identified, hasLinks, hasTelemetry, conflictLatched;
 uint32_t lastIdent, lastBus, started, jobSince;
 uint16_t wireRegister, desired;
 size_t active = NoPoint, pollCursor, guardStep;
@@ -116,10 +116,6 @@ void store(uint16_t reg,uint16_t v,uint32_t now) {
     }
     s.valid=true; s.measured=now; s.polled=now;
   }
-}
-bool needsBus() {
-  for (const auto& s:samples) if (s.telemetry || s.commands) return true;
-  return false;
 }
 bool isFgb(const EbusResult& r) {
   // ebusd's "MF=65" is decimal. 0x65 belongs to EBV. Second ID byte = WRSDeviceId.
@@ -244,13 +240,24 @@ void setLinked(size_t i,bool telemetry,bool commands) {
     if (i==active) { ebusCancel(); flight=Stage::Idle; dropJob("A parancspárosítás megszűnt"); }
   }
   if (!s.commands && !telemetry) s.valid=false;
-  bool any = needsBus();
+  bool anyTelemetry=false, anyCommand=false;
+  for (const auto& sample:samples) {
+    anyTelemetry |= sample.telemetry;
+    anyCommand |= sample.commands;
+  }
+  const bool any=anyTelemetry || anyCommand;
   if (hasLinks && !any) {
     cancelCommands();
     lastIdent=millis()-30000;
     busText="Nincs hozzárendelt eBUS adatpont";
+  } else if (hasTelemetry && !anyTelemetry && active==NoPoint) {
+    // The last feedback mapping went away during a possible background probe.
+    // Keep queued commands; each one will perform its own identification.
+    ebusCancel();
+    flight=next=Stage::Idle;
   }
   hasLinks=any;
+  hasTelemetry=anyTelemetry;
 }
 bool read(size_t i,float& value) {
   if (i>=N || !samples[i].telemetry || !identified || !samples[i].valid || elapsed(millis(),samples[i].measured,MaxAge)) return false;
@@ -283,6 +290,7 @@ void cancelCommands() {
 const char* status() {
   if (ready && ebusAddressConflict()) return "eBUS címütközés (0x31), a küldés letiltva";
   if (commandText && !elapsed(millis(),commandAt,90000)) return commandText;
+  if (ready && hasLinks && !hasTelemetry && active==NoPoint) return "Loxone-parancsra vár";
   return busText;
 }
 void tick() {
@@ -327,6 +335,7 @@ void tick() {
     else submit(next,next==Stage::Guard?guardNumber():regs[active].number,now);
     return;
   }
+  if (!hasTelemetry) return;
   if (!identified || elapsed(now,lastIdent,60000)) {
     if (elapsed(now,lastIdent,10000)) submit(Stage::Identify,0,now);
     return;

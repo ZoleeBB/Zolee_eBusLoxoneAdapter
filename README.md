@@ -4,7 +4,7 @@
 
 A firmware egy **WOLF FGB-28** kazánt köt össze a helyi **Loxone Gen2 Miniserverrel** az **eBUS Adapter Stick C6** segítségével. A Loxone beállíthatja a kazán előremenő hőmérsékletét, a használati melegvíz (HMV) tárolójának célhőmérsékletét és a kazán programját. A mért értékek és az állapotok visszajelzésként megjelenhetnek a Loxone-ban. A Stick önállóan működik, külön ebusd kiszolgáló nélkül.
 
-[Legújabb kiadás](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest) · [Első telepítés](#első-telepítés) · [Üzemmódok](#üzemmódok) · [Loxone-párosítás](#loxone-párosítás) · [Hibakeresés](#hibakeresés)
+[Legújabb kiadás](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest) · [Kazánkompatibilitás](#kazánkompatibilitás) · [Első telepítés](#első-telepítés) · [Üzemmódok](#üzemmódok) · [Loxone-párosítás](#loxone-párosítás) · [Hibakeresés](#hibakeresés)
 
 | Az illesztés része | Támogatott összeállítás |
 | --- | --- |
@@ -14,6 +14,19 @@ A firmware egy **WOLF FGB-28** kazánt köt össze a helyi **Loxone Gen2 Miniser
 | Miniserver | Loxone Gen2, v17-es helyi API, tanúsítvány-ellenőrzéssel védett WebSocket (WSS) |
 
 A C6-fordítás, a virtuális eBUS-on végzett próbák és a gazdagépes regressziós tesztek automatizáltak. A tényleges FGB-28, a Stick és a Miniserver együttes helyszíni ellenőrzése még hátravan. Első próbához az előremenő **mért** hőmérsékletét párosítsd, és hasonlítsd össze a kazán előlapján látható értékkel. [Tesztek és fordítások](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/actions/workflows/firmware.yml)
+
+## Kazánkompatibilitás
+
+A Stick több gyártó eBUS-os készülékével képes adatot cserélni. A hőmérsékletek, üzemmódok és írási parancsok értelmezése viszont kazánprofilt igényel. Ez a firmware egyetlen beépített profilt tartalmaz. A készüléket a `0x08` buszcímen keresi, ellenőrzi a WOLF gyártóazonosítót (`0x41`), az FGB családazonosítót (`0x26`) és a 28 kW-os változatot (H12 = 1 vagy 2). [A Stick leírása](https://adapter.ebusd.eu/v5-c6/stick.en.html) · [A firmware kazánprofilja](firmware/boiler.cpp)
+
+| Kazán vagy rendszer | Mire használható a jelenlegi kiadás? |
+| --- | --- |
+| **WOLF FGB-28, külön HMV-tárolóval, saját kezelőpanellel** | Erre készült a 30 adatpont és a három vezérlés. A közvetlen előremenő célértékhez H54 = 0, a tárolócélhoz H51 = 3 szükséges. A helyszíni próba még hátravan. |
+| **WOLF FGB-24 és FGB-35, külön tárolóval** | Ezekre lehet a legkönnyebben kiterjeszteni a profilt. A mostani kiadás az eltérő H12-kód miatt mind a rendszeres olvasást, mind a vezérlést leállítja. A bővítéshez típusonként ellenőrizni kell a regisztereket és a beállítási határokat. |
+| **WOLF FGB-K-24/-28/-35, kombi kivitel** | Az FGB-K-28 átjuthat a 28 kW-os azonosításon. A kombi melegvíz-készítés (H51 = 1 vagy 2) eltér a tárolótöltéstől, ezért a firmware ilyenkor elutasítja a `dhw_set` írását. A kombi fűtési és üzemmódparancsokat sem ellenőriztük készüléken. A 24 és 35 kW-os kombiknál a teljesítményváltozat is kívül esik a profilon. |
+| **Más WOLF család (pl. CGB-2), más eBUS-os kazán (pl. eBUS-os Vaillant)** | A Stick és a Loxone-kapcsolat újrahasználható. A kazánhoz külön azonosítás, adatponttérkép és ellenőrzött írási parancsok kellenek. A webfelületen ehhez jelenleg nincs választható profil. |
+
+A BM-2 szabályozós és a többkazános kaszkádrendszerek együttműködését külön kell vizsgálni. A kizárólag OpenTherm-, EMS- vagy relébemenetes kazánokhoz más hardverillesztés szükséges. [WOLF FGB és FGB-K típusok](https://www.wolf.eu/en-de/professional/heating-products/gas-boilers/gas-condensing-boiler-fgb-k) · [WOLF szerelési útmutató, H51 és H12](https://wolf-hu.eu/wp-content/uploads/szerelesi_utasitasok/fali-kazanok/FGB-%28K%29%20szerel%C3%A9si%20utas%C3%ADt%C3%A1s_3066488_202003.pdf#page=34) · [Készüléktípusonkénti üzenetleírások az ebusd-ben](https://github.com/john30/ebusd-configuration#scan-mechanism)
 
 ## Üzemmódok
 
@@ -71,7 +84,16 @@ A beállítóhálózaton a Wi-Fi-párosítás érhető el. Az első párosítás
 
 Az üres mező kikapcsolja az adott irányt. A parancshoz és a visszajelzéshez külön Loxone-pontot használj. Újracsatlakozáskor az első érték lesz a változásfigyelés alapja. A következő változás indít kazánparancsot. A leszakadás idején bekövetkezett változások kimaradnak, a kazán utoljára elfogadott beállítása pedig érvényben marad.
 
-Írás előtt az adapter azonosítja a WOLF családot és a 28 kW-os változatot, majd ellenőrzi a parancs feltételeit és a kazán aktuális értékét. Módosítás után visszaolvassa az eredményt. Hiányzó nyugta esetén is a visszaolvasásból dönt. Az állapotoldal jelzi az elutasítás vagy az eltérés okát. A buszon egyszerre egy kérés lehet folyamatban. Üres párosításoknál nincs aktív kazánlekérdezés.
+### Mikor kérdez az adapter a kazántól?
+
+| Loxone-párosítás | Az adapter által indított eBUS-forgalom |
+| --- | --- |
+| Nincs párosítás, vagy megszakadt a Miniserver-kapcsolat | Az adapter leállítja a kazánlekérdezéseket. |
+| Csak visszajelzés, például a mért előremenő (`flow`) | A készülék azonosítása után a párosított méréseket frissíti. Ha csak a `flow` van bekötve, a nyomást, a tárolóhőmérsékletet és a többi értéket nem kérdezi. Aktív visszajelzésnél percenként ellenőrzi a készülékazonosítót és a teljesítményváltozatot. |
+| Csak parancs, például a tároló célértéke (`dhw_set`) | Két parancs között nincs rendszeres lekérdezés. Loxone-értékváltozáskor az adapter azonosítja a kazánt, ellenőrzi az adott parancs feltételeit és a jelenlegi értéket. Csak eltéréskor ír, majd visszaolvassa az eredményt. |
+| Visszajelzés és parancs együtt | A visszajelzésre párosított pontokat rendszeresen olvassa. A csak parancsokhoz szükséges ellenőrzéseket a parancs végrehajtásakor végzi el. |
+
+Ugyanazt a mérést az adapter leghamarabb 15 másodperc után kéri újra. Ha más buszrésztvevő időközben lekérte az értéket, a válaszából frissíti a párosított pontot. A webes állapotoldal megnyitása a tárolt mintákat jeleníti meg. A buszon egyszerre egy saját kérés lehet folyamatban. Írásnál hiányzó nyugta esetén is a visszaolvasás alapján dönt az adapter, és az állapotoldalon jelzi az eredményt.
 
 ### A 30 párosítható adatpont
 
