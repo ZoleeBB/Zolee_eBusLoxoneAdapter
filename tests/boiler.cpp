@@ -121,7 +121,14 @@ void testReadOnlyDisplay() {
   assert(std::count(reads.begin(),reads.end(),13)>=2);
   assert(std::count(reads.begin(),reads.end(),10010)>=1);
   for (size_t i=0;i<Boiler::count();++i) Boiler::setLinked(i,false,false);
+  // Closing the display gate preserves the remaining Miniserver subscription.
+  Boiler::setLinked(outdoor,true,false);
   Boiler::setLocalReadMask(0);
+  reads.clear();registers[12]=225;
+  cycle(35000);
+  assert(Boiler::read(outdoor,value) && value==22.5f && !Boiler::readLocal(flow,value));
+  assert(std::all_of(reads.begin(),reads.end(),[](uint16_t reg){ return reg==12 || reg==363; }));
+  Boiler::setLinked(outdoor,false,false);
   const auto after=submissions;
   cycle(65000); assert(submissions==after && writes.size()==writesBefore);
 }

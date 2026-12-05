@@ -11,8 +11,10 @@
 
 namespace {
 uint32_t clockMs, mask;
-bool stored, failDma, failSave, noId, hasBus, hasIo, hasDma, alternate;
-unsigned probes, transfers, formats;
+bool legacyEnabled, failDma, failSave, noId, hasBus, hasIo, hasDma, alternate;
+bool hasPwm, failAttach, failWrite;
+uint8_t stored=0xff;
+unsigned probes, transfers, formats, duty, pwmWrites, nvsWrites, snapshots;
 bool boilerUp=false;
 int flowTenths=400;
 esp_lcd_panel_io_spi_config_t io;
@@ -36,13 +38,29 @@ void step(int ms,bool live,bool finishDma=true) {
     if (pending && finishDma) complete();
   }
 }
-void released() { assert(!hasBus && !hasIo && !hasDma && !AdapterDisplay::running() && !mask); }
+void released() { assert(!hasBus && !hasIo && !hasDma && !hasPwm && !duty && !AdapterDisplay::running() && !mask); }
 }
 Console Serial;
 uint32_t millis() { return clockMs; }
 bool Preferences::begin(const char*,bool) { return true; }
-bool Preferences::getBool(const char*,bool) { return stored; }
-size_t Preferences::putBool(const char*,bool value) { if (failSave) return 0; stored=value;return 1; }
+bool Preferences::getBool(const char* key,bool) { assert(!strcmp(key,"enabled"));return legacyEnabled; }
+uint8_t Preferences::getUChar(const char* key,uint8_t fallback) {
+  assert(!strcmp(key,"config"));return stored==0xff?fallback:stored;
+}
+size_t Preferences::putUChar(const char* key,uint8_t value) {
+  assert(!strcmp(key,"config"));if (failSave) return 0;
+  ++nvsWrites;stored=value;return 1;
+}
+bool ledcAttach(uint8_t pin,uint32_t frequency,uint8_t bits) {
+  assert(!hasPwm && pin==1 && frequency==5000 && bits==8);
+  hasPwm=!failAttach;return hasPwm;
+}
+bool ledcWrite(uint8_t pin,uint32_t value) {
+  assert(hasPwm && pin==1 && value<=255);
+  if (failWrite) return false;
+  ++pwmWrites;duty=value;return true;
+}
+bool ledcDetach(uint8_t pin) { assert(hasPwm && pin==1);hasPwm=false;duty=0;return true; }
 void* heap_caps_malloc(size_t n,int flags) {
   assert(!hasDma && n==2880 && flags==(MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL));
   if (failDma) return nullptr;
@@ -90,7 +108,7 @@ constexpr const char* names[]={"other","program","operating","flow","flow_target
   "dhw","dhw_set","pressure","flame","modulation","flue","pump","pump_speed","thermostat","burner_fault"};
 size_t count() { return std::size(names); }
 const Point& point(size_t index) { static Point p{};p.key=names[index];return p; }
-bool responding() { return boilerUp; }
+bool responding() { ++snapshots;return boilerUp; }
 bool readLocal(size_t i,float& value) {
   assert(boilerUp && i<count() && (mask & (1u<<i)));
   if (i==1) value=3;
@@ -101,19 +119,33 @@ bool readLocal(size_t i,float& value) {
 }
 void setLocalReadMask(uint32_t wanted) { mask=wanted; }
 }
-int main() {
+int main(int argc,char** argv) {
   using namespace AdapterDisplay;
-  assert(!configured());begin();released();assert(probes==0);
-  failSave=true;assert(!save(true) && !configured());failSave=false;
-  assert(save(true) && configured());
+  if (argc==2) {
+    legacyEnabled=true;
+    if (!strcmp(argv[1],"legacy")) {
+      assert(configured() && brightness()==100 && !nvsWrites);
+    } else {
+      assert(!strcmp(argv[1],"saved"));
+      stored=37; // preceding legacy setting must not override a saved disabled display
+      assert(!configured() && brightness()==37 && !nvsWrites);
+    }
+    return 0;
+  }
+  assert(!configured() && brightness()==100);begin();setActive(true);released();assert(probes==0 && !pwmWrites);
+  failSave=true;assert(!save(true,65) && !configured() && brightness()==100);failSave=false;
+  assert(!save(true,101) && !nvsWrites);
+  assert(save(true,100) && configured() && stored==(0x80|100));
+  failAttach=true;begin();released();assert(!probes);failAttach=false;
+  failWrite=true;begin();released();assert(!probes);failWrite=false;
   failDma=true;begin();released();assert(probes==0);failDma=false;
   noId=true;begin();step(300,true);released();assert(probes==1 && !transfers);noId=false;
   for (bool variant:{false,true}) {
     alternate=variant;init.clear();formats=0;transfers=0;
-    assert(save(true));begin();step(200,true);assert(!mask && !transfers);
+    assert(save(true,100));begin();step(200,true);assert(!mask && !transfers && !duty);
     step(1000,true);
     assert(mask==0x1fffe && formats==1 && init.size()==(alternate?187u:184u));
-    assert(transfers==90 && !pending);
+    assert(transfers==90 && !pending && duty==255 && active());
     std::array<uint16_t,360*360> reference;
     RoundPanel::Snapshot sample;sample.loxone=true;RoundPanel::Scene scene;
     RoundPanel::compose(sample,scene);RoundPanel::render(scene,{0,0,360,360},reference.data());
@@ -132,13 +164,42 @@ int main() {
       RoundPanel::render(scene,{0,0,360,360},reference.data());
       assert(screen==reference);
     }
+    assert(save(true,40) && duty==102 && stored==(0x80|40));
+    const unsigned saved=nvsWrites;
+    assert(save(true,40) && nvsWrites==saved);
+    failSave=true;assert(!save(true,79) && brightness()==40 && duty==102);failSave=false;
+    // An unpaired display has remained active through both online and offline snapshots.
+    setActive(false);assert(!duty && !active() && !mask);
+    step(2,true);assert(init.back()==0x28);
+    const auto sleepingTransfers=transfers, sleepingSnapshots=snapshots, sleepingPwm=pwmWrites;
+    const auto sleepingCommands=init.size();
+    assert(save(true,65) && brightness()==65 && !duty);
+    pause(true);pause(false);setActive(false);
+    step(20000,false);step(20000,true);
+    assert(!mask && transfers==sleepingTransfers && snapshots==sleepingSnapshots);
+    assert(init.size()==sleepingCommands && pwmWrites==sleepingPwm);
+    flowTenths=493;
+    setActive(true);assert(mask && !duty);
+    step(2,false,false);assert(init.back()==0x29 && pending && !duty);
+    // A rapid off/on while DMA owns the first stripe starts one fresh full frame.
+    setActive(false);setActive(true);step(4,false,false);assert(pending && !duty);
+    complete();step(180,false);assert(transfers==sleepingTransfers+91 && !duty);
+    step(2,false);assert(duty==166 && active());
+    sample.values[RoundPanel::Flow]=493;
+    RoundPanel::compose(sample,scene);RoundPanel::render(scene,{0,0,360,360},reference.data());
+    assert(screen==reference);
+    assert(save(true,0) && !duty && active() && mask);
+    assert(save(true,100) && duty==255);
     boilerUp=false;
-    assert(save(false));step(10,false);released();
+    assert(save(false,100));setActive(true);assert(!active() && !duty && !mask);
+    step(10,false);released();
     assert(init[init.size()-2]==0x28 && init.back()==0x10);
   }
   // Withheld DMA completion: the main loop keeps returning. A timed-out driver
   // stops polling, preserves its transfer buffer, then releases it on completion.
-  assert(save(true));begin();step(800,false,false);assert(pending && mask);
+  assert(save(true,50));begin();setActive(false);step(900,false);assert(!pending && !mask && !duty);
+  pause(true);setActive(true);assert(!mask);pause(false);assert(mask);
+  step(2,false,false);assert(pending && mask);
   step(1200,false,false);assert(pending && !mask && running());
   complete();step(2,false);released();
 }

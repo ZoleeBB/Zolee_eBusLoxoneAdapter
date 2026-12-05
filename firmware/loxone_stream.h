@@ -11,13 +11,15 @@ struct ValueState {
     bool seen{}, pending{};
     double input{};
 
-    void observe(double value) {
+    void observe(double value, bool applyInitial = false) {
         if (!std::isfinite(value)) return;
-        if (seen && input != value) pending = true;
+        if (seen ? input != value : applyInitial) pending = true;
         input = value;
         seen = true;
     }
 };
+
+inline bool binaryLevel(double value) { return value == 0.0 || value == 1.0; }
 
 enum class Result { Error, More, Reply, Values };
 class Stream {

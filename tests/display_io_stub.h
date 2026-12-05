@@ -23,8 +23,12 @@ class Preferences {
  public:
   bool begin(const char*,bool);
   bool getBool(const char*,bool);
-  size_t putBool(const char*,bool);
+  uint8_t getUChar(const char*,uint8_t);
+  size_t putUChar(const char*,uint8_t);
 };
+bool ledcAttach(uint8_t,uint32_t,uint8_t);
+bool ledcWrite(uint8_t,uint32_t);
+bool ledcDetach(uint8_t);
 void* heap_caps_malloc(size_t,int);
 void heap_caps_free(void*);
 int spi_bus_initialize(int,const spi_bus_config_t*,int);

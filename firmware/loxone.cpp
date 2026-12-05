@@ -31,7 +31,7 @@ portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 
 struct Slot {
     uint8_t uuid[16];
-    bool hasState;
+    bool hasState, displayGate;
     LoxoneWire::ValueState command;
     bool staged;
     double stagedValue;
@@ -139,6 +139,7 @@ void stageValue(const uint8_t* record) {
     if (!std::isfinite(value)) return;
     for (Slot& s : slots) {
         if (!s.hasState || memcmp(s.uuid, record, 16)) continue;
+        if (s.displayGate && !LoxoneWire::binaryLevel(value)) continue;
         // Publish only after the entire value message passed its length checks.
         s.stagedValue = value;
         s.staged = true;
@@ -148,7 +149,7 @@ void stageValue(const uint8_t* record) {
 void acceptTable() {
     portENTER_CRITICAL(&lock);
     for (auto& s : slots) {
-        if (s.staged) s.command.observe(s.stagedValue);
+        if (s.staged) s.command.observe(s.stagedValue, s.displayGate);
         s.staged = false;
     }
     portEXIT_CRITICAL(&lock);
@@ -432,6 +433,7 @@ bool valid(const Config& c, const char** reason) {
         if (!terminated(point.state,sizeof(point.state)) || !terminated(point.action,sizeof(point.action))) return false;
         if (!*point.state && !*point.action) continue;
         if (i >= AdapterPoints::count() || (*point.state && !AdapterPoints::point(i).writable)) return false;
+        if (*point.action && !AdapterPoints::hasFeedback(i)) return false;
         if (*point.state && !parseUuid(point.state,uuid)) return false;
         if (*point.action && !parseUuid(point.action,uuid)) return false;
         if (*point.state && Boiler::isProgramControl(i)) {
@@ -476,6 +478,7 @@ bool load(Config& c) {
             if (strcmp(AdapterPoints::point(i).key,key)) continue;
             if (c.points[i].state[0] || c.points[i].action[0]) { ok = false; break; }
             if (!AdapterPoints::point(i).writable) m.state[0] = 0;
+            if (!AdapterPoints::hasFeedback(i)) m.action[0] = 0;
             c.points[i] = m;
             break;
         }
@@ -512,6 +515,7 @@ void begin(const Config& config) {
     bool any=false;
     for (size_t i=0;i<MaxPoints;++i) {
         slots[i].hasState=*active.points[i].state && parseUuid(active.points[i].state,slots[i].uuid);
+        slots[i].displayGate=i==AdapterPoints::displayActiveIndex();
         any |= slots[i].hasState || *active.points[i].action;
     }
     if (!any) { detail="Nincs párosított érték"; return; }

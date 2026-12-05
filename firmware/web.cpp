@@ -366,7 +366,8 @@ header{background:#123b32;color:white;padding:1.2rem max(1rem,calc((100vw - 56re
 header b{font-size:1.22rem}main{max-width:58rem;padding:1rem;margin:auto}section{margin:0 0 1rem;background:white;border:1px solid var(--edge);border-radius:.7rem;padding:1.15rem}
 h1,h2,h3{line-height:1.22;margin:.1rem 0 .8rem}h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1rem;margin-top:1rem}
 p{margin:.5rem 0 1rem}form{margin:0}label{display:block;font-weight:600;margin:.55rem 0}
-input:not([type=checkbox]),select,textarea{display:block;width:100%;margin-top:.25rem;padding:.53rem;border:1px solid #9aaca4;border-radius:.32rem;font:inherit;background:white}
+input:not([type=checkbox]):not([type=range]),select,textarea{display:block;width:100%;margin-top:.25rem;padding:.53rem;border:1px solid #9aaca4;border-radius:.32rem;font:inherit;background:white}
+input[type=range]{display:block;width:min(100%,24rem);margin:.5rem 0;accent-color:var(--green)}
 textarea{font:13px monospace}input[type=checkbox]{width:1rem;height:1rem;vertical-align:middle}
 button{background:var(--green);color:white;border:0;border-radius:.35rem;padding:.58rem 1rem;font:600 1rem system-ui;cursor:pointer;margin:.3rem .4rem .1rem 0}button:disabled{opacity:.5}
 button.secondary{color:var(--green);background:#e6f0eb}.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:0 .9rem}
@@ -410,7 +411,9 @@ const char adminPage[] PROGMEM = R"HTML(<!doctype html><html lang="hu"><head><me
 <section><h2>Hálózat és pontos idő</h2><form id="network"><label><input type="checkbox" name="dhcp"> Automatikus IP-cím (DHCP)</label><div class="row" id="staticFields"><label>IP-cím<input name="ip"></label><label>Alhálózati maszk<input name="mask"></label><label>Átjáró<input name="gateway"></label><label>DNS-kiszolgáló<input name="dns"></label></div><label>Helyi NTP-kiszolgáló (opcionális IPv4-cím)<input name="ntp"></label><label><input type="checkbox" name="publicNtp"> Külső NTP engedélyezése tartalékként</label><button>Hálózat mentése és újraindítás</button></form></section>
 <section><h2>Loxone Miniserver</h2><form id="loxone"><div class="row"><label>Név vagy IP-cím<input name="host" maxlength="127"></label><label>WSS-port<input name="port" type="number" min="1" max="65535" required></label></div><div class="row"><label>Felhasználónév<input name="user" maxlength="64" autocomplete="off"></label><label>Új Miniserver-jelszó<input name="password" type="password" maxlength="128" autocomplete="new-password"><small>Üresen a tárolt jelszó marad érvényben.</small></label></div><label>Megbízható CA-tanúsítvány (PEM)<textarea name="ca" rows="4" maxlength="4096" spellcheck="false"></textarea></label>
 <h3>Kazán és Loxone közötti értékpárok</h3><p>Az üres UUID kikapcsolja az adott irányt. A kazán visszajelzése egy Loxone virtuális bemenetre küldhető. Vezérléshez egy ettől különálló Loxone állapot UUID-je szükséges.</p><label>Választás a Loxone projektből (opcionális)<input id="structure" type="file" accept=".json,application/json"><small>A LoxAPP3.json fájlt a böngésződ olvassa be. Az ESP32-re csak a kiválasztott UUID-k kerülnek.</small></label><small id="pickerStatus"></small><datalist id="inputUUIDs"></datalist><datalist id="stateUUIDs"></datalist><button type="button" class="secondary" id="readBoiler" aria-describedby="scanNote">Kazán olvasása</button><small id="scanNote" aria-live="polite">Egyszer végigolvassa az összes adatpontot, a párosítatlanokat is.</small><div id="points"></div><button>Loxone-beállítások mentése és újraindítás</button></form></section>
-<section><h2>Helyi kijelző</h2><form id="display"><label><input type="checkbox" name="enabled"> Waveshare 35079 körkijelző engedélyezése</label><small>A kijelző és a W5500 azonos lábakat használ. Kijelzővel a hálózati kapcsolat Wi-Fi-n működik.</small><p>Állapot: <output id="displayState"></output></p><button>Kijelzőbeállítás mentése</button></form></section>
+<section><h2>Helyi kijelző</h2><form id="display"><label><input type="checkbox" name="enabled"> Waveshare 35079 körkijelző engedélyezése</label><small>A kijelző és a W5500 azonos lábakat használ. Kijelzővel a hálózati kapcsolat Wi-Fi-n működik.</small>
+<label for="brightness">Fényerő · <output id="brightnessValue" for="brightness"></output></label><input id="brightness" name="brightness" type="range" min="0" max="100" step="1" value="100" aria-describedby="brightnessNote"><small id="brightnessNote">A fényerő mentéskor érvényesül. Csak az engedélyezés módosítása indítja újra az adaptert.</small>
+<p>Állapot: <output id="displayState"></output></p><button>Kijelzőbeállítás mentése</button></form></section>
 <section><h2>Firmware-frissítés</h2><p>Telepített verzió: <output id="version"></output><br>Frissítés állapota: <output id="otaStatus"></output></p><form id="updates"><label><input type="checkbox" name="nightly"> GitHub-kiadások ellenőrzése és telepítése éjfélkor (budapesti idő)</label><button class="secondary">Ütemezés mentése</button></form><form id="upload"><label>Kézi frissítőcsomag (.ota)<input required type="file" name="firmware" accept=".ota"></label><button>Csomag telepítése és újraindítás</button></form></section></div><div role="status" id="notice"></div></main></body></html>)HTML";
 
 const char adminJs[] PROGMEM = R"JS(
@@ -467,8 +470,14 @@ $('structure').onchange=async e=>{
 };
 function drawPoint(p){const box=document.createElement('div'), head=document.createElement('h3'), val=document.createElement('output'), row=document.createElement('div');
   box.className='point';head.textContent=p.label+' ';val.id='v_'+p.key;val.setAttribute('aria-live','off');val.textContent='—';row.className='row';
-  head.append(val);row.append(field('a_'+p.key,(p.key==='uptime'?'Adapter':'Kazán')+' → Loxone · virtuális bemenet UUID',p.action));
-  if(p.writable)row.append(field('s_'+p.key,'Loxone → kazán · állapot UUID',p.state));box.append(head,row);return box;}
+  head.append(val);
+  if(p.feedback)row.append(field('a_'+p.key,(p.key==='uptime'?'Adapter':'Kazán')+' → Loxone · virtuális bemenet UUID',p.action));
+  if(p.writable)row.append(field('s_'+p.key,(p.feedback?'Loxone → kazán':'Loxone → kijelző')+' · állapot UUID',p.state));
+  box.append(head,row);
+  if(p.key==='display_active'){const note=document.createElement('small');note.textContent='0 = kikapcsolva, 1 = aktív. Üres párosítással az engedélyezett kijelző folyamatosan aktív.';box.append(note);}
+  return box;}
+function showBrightness(){$('brightnessValue').value=$('brightness').value+'%';}
+$('brightness').oninput=showBrightness;
 function staticFields(){$('staticFields').hidden=$('network').elements.dhcp.checked;}
 $('network').elements.dhcp.onchange=staticFields;
 async function config(){const c=await request('/api/config'), n=$('network').elements, l=$('loxone').elements;
@@ -476,6 +485,7 @@ async function config(){const c=await request('/api/config'), n=$('network').ele
  for(const k of ['dhcp','publicNtp'])n[k].checked=c.network[k];staticFields();
  for(const k of ['host','user','port','ca'])l[k].value=c.loxone[k];l.password.value='';
  $('display').elements.enabled.checked=c.display;
+ $('brightness').value=c.displayBrightness;showBrightness();
  $('points').replaceChildren(...c.points.map(drawPoint));$('updates').elements.nightly.checked=c.nightly;}
 function scheduleStatus(delay){
  clearTimeout(statusTimer);
@@ -485,6 +495,7 @@ function showReading(v){
  const out=$('v_'+v.key);if(!out)return;
  const format=n=>String(n)+(v.unit?' '+v.unit:'');
  out.dataset.live=String(v.value!==null);
+ if(v.key==='display_active'){out.textContent=v.value?'Aktív':'Kikapcsolva';return;}
  if(v.value!==null)out.textContent='Élő · '+format(v.value);
  else if(typeof v.manual==='number')out.textContent='Kézi · '+format(v.manual);
  else if(v.manual==='pending')out.textContent='Kiolvasásra vár…';
@@ -580,6 +591,7 @@ void settings() {
   http.send(200, "application/json", "");
   http.sendContent(String("{\"network\":") + AdapterNet::addressSettingsJson() +
     ",\"display\":" + (AdapterDisplay::configured() ? "true":"false") +
+    ",\"displayBrightness\":" + String(AdapterDisplay::brightness()) +
     ",\"nightly\":" + (nightly ? "true":"false") + ",\"loxone\":{\"host\":" + quote(server.host) +
     ",\"port\":" + String(server.port ? server.port : 443) + ",\"user\":" + quote(server.user) + ",\"ca\":");
   http.sendContent(quote(server.ca));
@@ -588,7 +600,7 @@ void settings() {
     const auto& p = AdapterPoints::point(i);
     const auto& map = config->points[i];
     http.sendContent(String(i ? ",{" : "{") + "\"key\":" + quote(p.key) + ",\"label\":" + quote(p.label) +
-      ",\"writable\":" + (p.writable ? "true":"false") + ",\"action\":" + quote(map.action) +
+      ",\"writable\":" + (p.writable ? "true":"false") + ",\"feedback\":" + (AdapterPoints::hasFeedback(i) ? "true":"false") + ",\"action\":" + quote(map.action) +
       ",\"state\":" + quote(map.state) + "}");
   }
   http.sendContent("]}");
@@ -636,16 +648,18 @@ void status() {
     const auto& p = AdapterPoints::point(i);
     float value = 0, manual = 0;
     const bool uptime = i==AdapterPoints::uptimeIndex();
-    const bool fresh = uptime || (Boiler::read(i,value) && isfinite(value));
+    const bool boilerPoint = i<Boiler::count();
+    const bool fresh = boilerPoint && Boiler::read(i,value) && isfinite(value);
     rows += i ? ",{\"key\":" : "{\"key\":";
     rows += quote(p.key);
     rows += ",\"unit\":";
     rows += quote(p.unit);
     rows += ",\"value\":";
     if (uptime) rows += String(AdapterPoints::uptimeMinutes());
+    else if (i==AdapterPoints::displayActiveIndex()) rows += AdapterDisplay::active() ? "1" : "0";
     else rows += fresh ? String(value,2) : String("null");
     rows += ",\"manual\":";
-    if (uptime || scan.state == Boiler::ScanState::Idle) rows += "null";
+    if (!boilerPoint || scan.state == Boiler::ScanState::Idle) rows += "null";
     else {
       const auto result = Boiler::scanValue(i,manual);
       if (result == Boiler::ScanValue::Available && isfinite(manual)) rows += String(manual,2);
@@ -684,9 +698,12 @@ void saveLoxone() {
   for (size_t i = 0; i < AdapterPoints::count() && i < Loxone::MaxPoints; ++i) {
     const auto& p = AdapterPoints::point(i);
     auto& m = config->points[i];
-    if (!copyArg(String("a_") + p.key, m.action)) return reply(400, "Érvénytelen virtuális bemenet UUID.");
+    if (AdapterPoints::hasFeedback(i) && !copyArg(String("a_") + p.key, m.action)) return reply(400, "Érvénytelen virtuális bemenet UUID.");
     if (p.writable) {
-      if (!copyArg(String("s_") + p.key, m.state)) return reply(400, "Érvénytelen állapot UUID.");
+      const String name=String("s_")+p.key;
+      // Older open admin pages do not submit the new local display mapping.
+      if (i==AdapterPoints::displayActiveIndex() && !http.hasArg(name)) continue;
+      if (!copyArg(name, m.state)) return reply(400, "Érvénytelen állapot UUID.");
     } else {
       m.state[0] = 0;
     }
@@ -792,8 +809,16 @@ void begin() {
     if (!requireAdmin(true)) return;
     if (AdapterOta::updating() || rebootPending) return reply(409,"Másik művelet van folyamatban.");
     const bool enabled=http.hasArg("enabled");
-    if (enabled==AdapterDisplay::configured()) return reply(200,"A kijelzőbeállítás már érvényes.");
-    if (!AdapterDisplay::save(enabled)) return reply(503,"A kijelzőbeállítás mentése sikertelen.");
+    const bool needsReboot=enabled!=AdapterDisplay::configured();
+    uint8_t brightness=AdapterDisplay::brightness();
+    if (http.hasArg("brightness")) {
+      const String value=http.arg("brightness");
+      if (value.isEmpty() || value.length()>3 || strspn(value.c_str(),"0123456789")!=value.length() || value.toInt()>100)
+        return reply(400,"A fényerő 0 és 100 közötti egész szám lehet.");
+      brightness=value.toInt();
+    }
+    if (!AdapterDisplay::save(enabled,brightness)) return reply(503,"A kijelzőbeállítás mentése sikertelen.");
+    if (!needsReboot) return reply(200,"A kijelző fényereje mentve.");
     reply(200,"A kijelzőbeállítás mentve. Az adapter újraindul.");
     rebootAt=millis()+1200;
     rebootPending=true;

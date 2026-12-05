@@ -22,6 +22,7 @@ using namespace RoundPanel;
 #include "display_init.inc"
 constexpr int StripRows=4, StripBytes=Side*StripRows*2;
 constexpr uint32_t Period=5000;
+constexpr uint8_t BacklightPin=1, DefaultBrightness=100;
 constexpr int command(uint8_t reg) { return 0x02000000 | (int(reg)<<8); }
 constexpr int writePixels=0x32002c00, readId=0x0b000400;
 constexpr const char* keys[FieldCount]={"program","operating","flow","flow_target","return","outdoor",
@@ -36,6 +37,7 @@ struct Context {
   std::atomic<uint32_t> inFlight{0};
   uint32_t deadline=0, sampledAt=0, submittedAt=0, mask=0;
   bool ownsBus=false, sampled=false, subscribed=false, paused=false, sleepRequested=false;
+  bool pwmAttached=false, active=true, panelOn=true, frameVisible=false;
   Phase phase=Phase::Probe;
   uint8_t front=0, area=0, indices[FieldCount]{};
   int row=0;
@@ -45,6 +47,7 @@ struct Context {
 static_assert(sizeof(Context)+StripBytes<=8192, "LCD working buffers exceed 8 KiB");
 Context* ctx=nullptr;
 bool readSetting=false,enabled=false;
+uint8_t brightnessPercent=DefaultBrightness;
 const char* message="Kikapcsolva";
 
 void subscribe(bool on) {
@@ -52,7 +55,14 @@ void subscribe(bool on) {
   Boiler::setLocalReadMask(on?ctx->mask:0);
   ctx->subscribed=on;
 }
+void detachBacklight() {
+  if (!ctx->pwmAttached) return;
+  ledcWrite(BacklightPin,0);
+  ledcDetach(BacklightPin);
+  ctx->pwmAttached=false;
+}
 void release() {
+  detachBacklight();
   if (ctx->io) esp_lcd_panel_io_del(ctx->io);
   if (ctx->ownsBus) spi_bus_free(SPI2_HOST);
   heap_caps_free(ctx->strip);
@@ -63,9 +73,14 @@ void fail(const char* reason) {
   message=reason;
   Serial.printf("LCD: %s\n",reason);
   subscribe(false);
+  detachBacklight();
   ctx->phase=Phase::Failed;
   // Never free a DMA buffer still owned by the SPI peripheral.
   if (!ctx->inFlight.load()) release();
+}
+void backlight(uint8_t percent) {
+  const uint32_t duty=(percent*255u+50)/100;
+  if (!ledcWrite(BacklightPin,duty)) fail("A kijelző háttérvilágítása nem vezérelhető.");
 }
 bool IRAM_ATTR complete(esp_lcd_panel_io_handle_t,esp_lcd_panel_io_event_data_t*,void* user) {
   static_cast<Context*>(user)->inFlight.store(0,std::memory_order_release);
@@ -105,7 +120,7 @@ void initialize(uint32_t now) {
   }
   if (ctx->commands==ctx->end) {
     ctx->phase=Phase::Ready;
-    subscribe(!ctx->paused);
+    subscribe(ctx->active && !ctx->paused);
     message="Waveshare 35079 üzemkész";
   }
 }
@@ -132,27 +147,52 @@ void snapshot(bool loxone,uint32_t now) {
 bool configured() {
   if (!readSetting) {
     Preferences prefs;
-    if (prefs.begin("round-lcd",true)) enabled=prefs.getBool("enabled",false);
+    if (prefs.begin("round-lcd",true)) {
+      // One byte commits the hardware setting and brightness together.
+      const uint8_t stored=prefs.getUChar("config",0xff);
+      if ((stored&0x7f)<=100) {
+        enabled=(stored&0x80)!=0;
+        brightnessPercent=stored&0x7f;
+      } else {
+        enabled=prefs.getBool("enabled",false); // previous firmware
+      }
+    }
     readSetting=true;
   }
   return enabled;
 }
-bool save(bool value) {
+uint8_t brightness() { configured();return brightnessPercent; }
+bool save(bool value,uint8_t percent) {
+  if (percent>100) return false;
+  if (configured()==value && percent==brightnessPercent) return true;
   Preferences prefs;
-  if (!prefs.begin("round-lcd",false) || prefs.putBool("enabled",value)!=1) return false;
-  if (!value && ctx) {
+  const uint8_t packed=(value?0x80:0)|percent;
+  if (!prefs.begin("round-lcd",false) || prefs.putUChar("config",packed)!=1) return false;
+  enabled=value;brightnessPercent=percent;
+  if (!ctx || ctx->phase==Phase::Failed) return true;
+  if (!value) {
     subscribe(false);
     ctx->sleepRequested=true;
+    backlight(0);
+  } else if (ctx->active && ctx->frameVisible && !ctx->sleepRequested) {
+    backlight(percent);
   }
-  enabled=value;readSetting=true;
   return true;
 }
 bool running() { return ctx!=nullptr; }
-const char* status() { return message; }
+bool active() { return ctx && ctx->phase==Phase::Ready && ctx->active && !ctx->sleepRequested; }
+const char* status() {
+  if (ctx && ctx->phase==Phase::Ready && !ctx->active && !ctx->sleepRequested)
+    return "Szünetel · a Loxone kijelzőjele inaktív";
+  return message;
+}
 void begin() {
   if (!configured() || ctx) return;
   ctx=new(std::nothrow) Context;
   if (!ctx) { message="Nincs elég szabad memória a kijelzőhöz.";return; }
+  if (!ledcAttach(BacklightPin,5000,8)) return fail("A kijelző háttérvilágításának PWM-je nem indítható.");
+  ctx->pwmAttached=true;
+  if (!ledcWrite(BacklightPin,0)) return fail("A kijelző háttérvilágítása nem állítható alaphelyzetbe.");
   for (int field=0;field<FieldCount;++field) {
     size_t i=0;
     while (i<Boiler::count() && strcmp(keys[field],Boiler::point(i).key)!=0) ++i;
@@ -177,10 +217,20 @@ void begin() {
   ctx->deadline=millis()+150;
   message="Kijelző azonosítása és indítása";
 }
+void setActive(bool on) {
+  if (!ctx || ctx->phase==Phase::Failed || ctx->sleepRequested || ctx->active==on) return;
+  ctx->active=on;
+  // An outstanding stripe still owns its buffer. Discard the unfinished frame
+  // and start a fresh snapshot after wake, even if off/on arrived during DMA.
+  ctx->sampled=false;ctx->area=ctx->dirty.count;ctx->row=0;
+  ctx->frameVisible=false;
+  if (ctx->phase==Phase::Ready) subscribe(on && !ctx->paused);
+  if (!on) backlight(0);
+}
 void pause(bool suspended) {
   if (ctx->paused==suspended) return;
   ctx->paused=suspended;
-  if (ctx->phase==Phase::Ready) subscribe(!suspended);
+  if (ctx->phase==Phase::Ready) subscribe(!suspended && ctx->active && !ctx->sleepRequested);
 }
 void tick(bool loxoneLive) {
   const uint32_t now=millis();
@@ -200,7 +250,18 @@ void tick(bool loxoneLive) {
     return;
   }
   if (ctx->phase!=Phase::Ready) return initialize(now);
+  if (ctx->active!=ctx->panelOn) {
+    if (!write(ctx->active?0x29:0x28)) return fail("A kijelző üzemállapota nem állítható.");
+    ctx->panelOn=ctx->active;
+  }
+  if (!ctx->active || ctx->paused) return;
   if (ctx->area==ctx->dirty.count) {
+    if (ctx->sampled && !ctx->frameVisible) {
+      // The final stripe of the fresh frame has completed.
+      ctx->frameVisible=true;
+      backlight(brightnessPercent);
+      return;
+    }
     if (ctx->sampled && now-ctx->sampledAt<Period) return;
     snapshot(loxoneLive,now);
     if (!ctx->dirty.count) return;

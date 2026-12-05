@@ -40,24 +40,36 @@ Az alábbi számozás a kijelző **P1, 15 pólusú, 1,25 mm osztású GH** csatl
 | 8 | LCD_CS | Stick **GPIO6**, **2/2** |
 | 9 | LCD_TE | Szabadon marad |
 | 10 | Reset | Szabadon marad |
-| 11 | LCD_BL | Ugyanarra a külső **3,3 V**-ra, mint a P1/1. Magas szinttel a háttérvilágítás teljes fényerőn világít. |
+| 11 | LCD_BL | Stick **GPIO1**, aktív magas PWM. A nyákverziótól függően az **1/3** vagy az **1/4** tüskén található. |
 | 12, 13 | TP_SDA, TP_SCL | Szabadon marad |
 | 14 | Reset | Szabadon marad |
 | 15 | TP_INT | Szabadon marad |
 
-A gyártói táblázat P1/10-re LCD_RST, P1/14-re TP_RST jelet ír. A P1 kapcsolási rajzán ez a két jel fordítva szerepel. A gyári GH-példa mindkét resetvezetéket szabadon hagyja. A firmware az LCD-t QSPI-paranccsal állítja alaphelyzetbe. A hat QSPI-jel, a VCC, a GND és a BL kiosztása a két forrásban egyezik. A Stick **1/3–1/5** lábainak kiosztása nyákverziótól függ. A fenti vezetékezés ezekre a lábakra nem támaszkodik. A kijelző külső 3,3 V-os tápját ne kösd össze a Stick saját 3,3 V-os táppontjával. A két panelt együtt helyezd feszültség alá. [Stick gyártói tüskesorábra](https://adapter.ebusd.eu/v5-c6/stick.en.html#pin-headers-functions) · [Waveshare P1 lábtáblázat](https://docs.waveshare.com/1.85inch_Touch_LCD_Module#interface-description) · [Waveshare kapcsolási rajz, P1 és Q2](https://github.com/waveshareteam/1.85inch-Touch-LCD-Module/blob/e4d634559c16aa44c878889d9eedc9f5469542f9/schematic/1.85inch%20Touch%20LCD%20Module.pdf) · [Gyári GH-példa](https://docs.waveshare.com/1.85inch_Touch_LCD_Module/User-Guide-ESP32)
+**Háttérvilágítás bekötése.** Az adott Stick kiosztásán azonosítsd az **IO1** tüskét. Az egyik változaton az 1/3 az IO1 és az 1/4 a 3,3 V, a másikon az 1/3 a GND és az 1/4 az IO1. Átkötéskor áramtalanítsd a két panelt, bontsd a P1/11 korábbi fix 3,3 V-os összekötését, majd a P1/11-et kizárólag az IO1-re kösd. A külső stabilizált 3,3 V továbbra is a P1/1-re kerül, közös GND-vel. A GPIO 5 kHz-es, 8 bites PWM-jellel vezérli a modul Q2 tranzisztorát. A háttérvilágítás áramát a panel tápja adja. [Stick gyártói lábkiosztás](https://adapter.ebusd.eu/v5-c6/stick.en.html#pin-headers-functions) · [Waveshare kapcsolási rajz, P1 és Q2](https://github.com/waveshareteam/1.85inch-Touch-LCD-Module/blob/e4d634559c16aa44c878889d9eedc9f5469542f9/schematic/1.85inch%20Touch%20LCD%20Module.pdf)
+
+A gyártói táblázat P1/10-re LCD_RST, P1/14-re TP_RST jelet ír. A P1 kapcsolási rajzán ez a két jel fordítva szerepel. A gyári GH-példa mindkét resetvezetéket szabadon hagyja. A firmware az LCD-t QSPI-paranccsal állítja alaphelyzetbe. A hat QSPI-jel, a VCC, a GND és a BL kiosztása a két forrásban egyezik. A kijelző külső 3,3 V-os tápját ne kösd össze a Stick saját 3,3 V-os táppontjával. A két panelt együtt helyezd feszültség alá. [Waveshare P1 lábtáblázat](https://docs.waveshare.com/1.85inch_Touch_LCD_Module#interface-description) · [Gyári GH-példa](https://docs.waveshare.com/1.85inch_Touch_LCD_Module/User-Guide-ESP32)
 
 ### Engedélyezés és működés
 
 1. Állítsd be a Stick Wi-Fi-kapcsolatát, és az otthoni hálózatról jelentkezz be a webes kezelőfelületére. A W5500 és a kijelző ugyanazt a hat GPIO-t használja. Egyszerre egy modul csatlakozhat.
 2. A **Helyi kijelző** részen kapcsold be a **Waveshare 35079 körkijelző engedélyezése** kapcsolót, majd mentsd. A módosítás újraindítja a Sticket. Kijelzős módban az Ethernet-keresés is szünetel.
-3. Áramtalanítva végezd el a bekötést. A következő indítás után a weboldal a **Waveshare 35079 üzemkész** állapotot mutatja, vagy kiírja az indítási hiba okát. Hibás bekötés javítása után indítsd újra a Sticket. A külön táplált BL miatt a szoftveres kikapcsolás után a háttérfény tápfeszültség alatt marad.
+3. Áramtalanítva végezd el a bekötést. A következő indítás után a weboldal jelzi a kijelző üzemállapotát vagy az indítási hiba okát. Hibás bekötés javítása után indítsd újra a Sticket.
+4. A **Helyi kijelző → Fényerő** csúszkán válassz 0–100% közötti értéket, majd mentsd. A fényerő az aktív kijelzőn azonnal változik, és újraindítás után is megmarad. Az alapérték 100%. A csúszka 0%-os állása csak a világítást veszi le. Ha a rajzolást és a kijelző saját lekérdezéseit is szüneteltetni szeretnéd, használd a **Kijelző aktív** párosítást.
 
-A kijelző **öt másodpercenként** veszi át a legutóbbi érvényes méréseket. A változó számok, ikonok és ívszegmensek helyét rajzolja újra, teljes képet az első megjelenítéskor és háttérváltáskor küld. A képet legfeljebb négy soros részletekben továbbítja. A grafika flashben van, a pixelpuffer 2880 bájt. A kijelző és a Loxone osztozik a kazán mérésein. A kazánparancsok elsőbbséget kapnak, firmware-frissítés közben a kijelző saját lekérdezései és a rajzolás szünetelnek. Kikapcsolt kijelzőnél a firmware kihagyja az LCD inicializálását, grafikai pufferét és minden kijelzőhöz tartozó lekérdezést.
+| A webes engedélyezés és a „Kijelző aktív” párosítás állapota | A kijelző működése |
+| --- | --- |
+| A webes engedélyezés ki van kapcsolva | A firmware kihagyja az LCD és a PWM inicializálását, a képpuffer foglalását és a kijelző saját eBUS-lekérdezéseit. |
+| Engedélyezve, a „Kijelző aktív” mező üres | A kijelző folyamatosan aktív a beállított fényerőn, Miniserver nélkül is. |
+| Engedélyezve, a párosított jel **0** | A háttérfény 0%-ra vált, a panel kikapcsolja a képet. A rajzolás és a kizárólag kijelzéshez szükséges kazánlekérdezések szünetelnek. A többi párosítás és a kézi kazánolvasás tovább működik. |
+| Engedélyezve, a párosított jel **1** | Folytatódik a helyi adatgyűjtés. Az adapter azonnal új képet rajzol az elérhető adatokból, majd visszaáll a mentett fényerőre. |
+
+A **Kijelző aktív** (`display_active`) mezőbe a Loxone kapcsoló vagy jelenlétjel **digitális állapotának UUID-jét** add meg. Induláskor az első érvényes 0 vagy 1 vételéig a kijelző aktív. Kapcsolatvesztéskor az utolsó állapot marad érvényben, újracsatlakozáskor pedig már az első érvényes érték érvényesül.
+
+A kijelző **öt másodpercenként** veszi át a legutóbbi érvényes méréseket. A változó számok, ikonok és ívszegmensek helyét rajzolja újra, teljes képet az első megjelenítéskor, felébresztéskor és háttérváltáskor küld. A képet legfeljebb négy soros részletekben továbbítja. A grafika flashben van, a pixelpuffer 2880 bájt. A kijelző és a Loxone osztozik a kazán mérésein. A kazánparancsok elsőbbséget kapnak, firmware-frissítés közben a kijelző saját lekérdezései és a rajzolás szünetelnek.
 
 Felül az **eBUS** pont akkor zöld, ha az adapter azonosította az FGB-28-at és van friss kazánválasz. Húsz másodperc válaszhiány után a következő képernyőfrissítéskor pirosra vált, a régi mérések helyén vonás jelenik meg. Alul a **Zolee Loxone - eBus** név alatt a **Loxone** pont a hitelesített Miniserver-kapcsolatot mutatja. Mindkét jelző független. Az **E1** zárt érintkezője fűtési igényt jelez. A forró radiátor akkor jelenik meg, amikor a kazán fűtési üzemállapotot jelent. A körív a mért égőmoduláció 0–100%-os skálája.
 
-**Kijelző Loxone nélkül.** A Miniserver vagy a Wi-Fi kiesésekor a helyi kijelzés tovább követi a kazánt. Ha a kazánvíz eközben felmelegszik, az új hőmérséklet ugyanúgy megjelenik. Ehhez egyetlen Loxone UUID-t sem kell kitölteni. A kijelző saját, csak olvasási listáján 16 adatpont szerepel.
+**Kijelző Loxone nélkül.** A Miniserver vagy a Wi-Fi kiesésekor az aktív kijelző tovább követi a kazánt. Ha a kazánvíz eközben felmelegszik, az új hőmérséklet ugyanúgy megjelenik. Ehhez egyetlen Loxone UUID-t sem kell kitölteni. A kijelző saját, csak olvasási listáján 16 adatpont szerepel.
 
 | Mit használ a kijelző? | Kazánadatpontok |
 | --- | --- |
@@ -146,8 +158,9 @@ A beállítóhálózaton a Wi-Fi-párosítás érhető el. Az első párosítás
 | --- | --- | --- |
 | Kazán → Loxone | Virtuális bemenet műveleti UUID-ja (`uuidAction`) | A `flow` értéke a mért előremenő hőmérséklet bemenetére kerül. |
 | Loxone → kazán | A forráselem numerikus állapotának UUID-ja (`states`) | A háromállású választó `3 → 5` változása nyári üzemre állítja a kazánt. |
+| Loxone → kijelző | A „Kijelző aktív” sorhoz megadott digitális állapot UUID-ja (`states`) | Egy jelenlétjel 1-re ébreszti, 0-ra kikapcsolja a kijelzőt. |
 
-Az üres mező kikapcsolja az adott irányt. A parancshoz és a visszajelzéshez külön Loxone-pontot használj. Újracsatlakozáskor az első érték lesz a változásfigyelés alapja. A következő változás indít kazánparancsot. A leszakadás idején bekövetkezett változások kimaradnak, a kazán utoljára elfogadott beállítása pedig érvényben marad.
+Az üres mező kikapcsolja az adott irányt. A parancshoz és a visszajelzéshez külön Loxone-pontot használj. A kazánparancsoknál újracsatlakozáskor az első érték lesz a változásfigyelés alapja. A következő változás indít kazánparancsot. A leszakadás idején bekövetkezett változások kimaradnak, a kazán utoljára elfogadott beállítása pedig érvényben marad.
 
 ### Adapter-életjel a Loxone-ban
 
@@ -155,7 +168,7 @@ Az **Adapter üzemideje** (`uptime`) sorhoz rendelj numerikus virtuális bemenet
 
 ### Mikor kérdez az adapter a kazántól?
 
-Az alábbi táblázat a kikapcsolt kijelzőre vonatkozik. Engedélyezett és azonosított kijelzőnél a helyben megjelenített értékeket párosítás és Miniserver-kapcsolat nélkül is olvassa. Ugyanazon regiszter egyetlen válasza a kijelzőt és a Loxone-visszajelzést is frissíti.
+Az alábbi táblázat a kikapcsolt kijelzőre vonatkozik. Aktív és azonosított kijelzőnél az adapter a helyben megjelenített értékeket párosítás és Miniserver-kapcsolat nélkül is olvassa. Ugyanazon regiszter egyetlen válasza a kijelzőt és a Loxone-visszajelzést is frissíti.
 
 | Loxone-párosítás | Az adapter által indított eBUS-forgalom |
 | --- | --- |
@@ -174,7 +187,7 @@ Az eredmények a megfelelő párosítási sorok mellett jelennek meg. A felület
 
 A folyamatjelző mutatja, hány adatpontot dolgozott fel az adapter. Válaszoló kazánnal, egyéb forgalom nélkül a 27 különböző adatregiszter kiolvasása körülbelül fél perc. Egy újabb kattintás a folyamatban lévő olvasáshoz csatlakozik. Közben a Loxone-vezérlés elsőbbséget kap. Három perc elteltével vagy firmware-frissítés indulásakor a kiolvasás leáll, az addig megkapott eredmények megmaradnak a RAM-ban az újraindításig vagy a következő olvasásig.
 
-### A 30 párosítható adatpont
+### A 30 párosítható kazánadatpont
 
 | Csoport | Adatpontok |
 | --- | --- |

@@ -49,7 +49,11 @@ void serviceBridge(bool online) {
     double requested;
     // Keep serving the network and the bus even during a burst of state changes.
     for (size_t i = 0; i < Loxone::MaxPoints && Loxone::takeChange(point, requested); ++i) {
-      Boiler::command(point, requested);
+      if (point == AdapterPoints::displayActiveIndex()) {
+        if (links[point].commands) AdapterDisplay::setActive(requested == 1.0);
+      } else if (point < Boiler::count()) {
+        Boiler::command(point, requested);
+      }
     }
   }
   Boiler::tick();
