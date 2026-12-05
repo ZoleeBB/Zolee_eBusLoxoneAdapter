@@ -15,8 +15,8 @@ struct Settings {
 };
 
 struct Mapping {
-    char state[37];  // Miniserver numeric state UUID → boiler command
-    char action[37]; // boiler sample → Miniserver virtual input action UUID
+    char state[37];  // Miniserver numeric state UUID → boiler command or display active level
+    char action[37]; // boiler sample or adapter uptime → Miniserver virtual input action UUID
 };
 
 struct Config {

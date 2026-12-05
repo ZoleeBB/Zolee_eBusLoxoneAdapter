@@ -66,6 +66,10 @@ struct Sample {
   float value;
 };
 Sample samples[N]{};
+static_assert(N<=32, "Local subscription mask is too small");
+uint32_t localMask, lastReply;
+constexpr uint32_t ReplyAge=20000;
+bool local(size_t i) { return (localMask & (uint32_t(1)<<i))!=0; }
 enum class Stage { Idle, Identify, Variant, Poll, Guard, Before, Write, Verify,
                    ScanIdentify, ScanVariant, ScanRead };
 Stage flight = Stage::Idle, next = Stage::Idle;
@@ -82,7 +86,8 @@ bool variantRequest(Stage op) { return op==Stage::Variant || op==Stage::ScanVari
 bool ready, identified, hasLinks, hasTelemetry, conflictLatched;
 uint32_t lastIdent, lastBus, started, jobSince;
 uint16_t wireRegister, desired;
-size_t active = NoPoint, pollCursor, guardStep;
+size_t active = NoPoint, pollCursor, localCursor, guardStep;
+uint8_t pairedPolls;
 const char* busText = "Nincs hozzárendelt eBUS adatpont";
 const char* commandText = nullptr;
 uint32_t commandAt;
@@ -116,7 +121,7 @@ void store(uint16_t reg,uint16_t v,uint32_t now,bool valid=true,bool manual=fals
   for (size_t i=0;i<N;++i) {
     auto& s=samples[i];
     const auto& d=regs[i];
-    const bool paired=s.telemetry || s.commands;
+    const bool paired=s.telemetry || s.commands || local(i);
     if (d.number!=reg || (!paired && !manual)) continue;
     const bool available=valid && (reg!=ProgramRegister || programme(v)) && (v!=0xffff || d.kind==Kind::Signed);
     float value=0;
@@ -209,6 +214,7 @@ void complete(const EbusResult& r,uint32_t now) {
     note(ok?"A parancs visszaolvasásra vár":"Hiányzó nyugta: a beállítás visszaolvasásra vár");
     return;
   }
+  if (ok && r.replyLength>=2) lastReply=now;
   const bool valid=ok && word(r,v);
   if (op==Stage::ScanRead) {
     store(wireRegister,v,now,valid,true);
@@ -272,17 +278,9 @@ void begin() {
   lastIdent=millis()-30000;
   for (auto& s:samples) s.polled=millis()-PollAge;
 }
-void setLinked(size_t i,bool telemetry,bool commands) {
-  if (i>=N) return;
-  auto& s=samples[i];
-  s.telemetry=telemetry;
-  s.commands=commands && regs[i].point.writable;
-  if (!s.commands) {
-    s.queued=false;
-    if (i==active) { ebusCancel(); flight=Stage::Idle; dropJob("A parancspárosítás megszűnt"); }
-  }
-  if (!s.commands && !telemetry) s.valid=false;
-  bool anyTelemetry=false, anyCommand=false;
+namespace {
+void updateSubscriptions() {
+  bool anyTelemetry=localMask!=0, anyCommand=false;
   for (const auto& sample:samples) {
     anyTelemetry |= sample.telemetry;
     anyCommand |= sample.commands;
@@ -301,10 +299,39 @@ void setLinked(size_t i,bool telemetry,bool commands) {
   hasLinks=any;
   hasTelemetry=anyTelemetry;
 }
-bool read(size_t i,float& value) {
-  if (i>=N || !samples[i].telemetry || !identified || !samples[i].valid || elapsed(millis(),samples[i].measured,MaxAge)) return false;
-  value=samples[i].value; return true;
+bool fresh(size_t i,float& value) {
+  if (!identified || !samples[i].valid || elapsed(millis(),samples[i].measured,MaxAge)) return false;
+  value=samples[i].value;
+  return true;
 }
+}
+void setLinked(size_t i,bool telemetry,bool commands) {
+  if (i>=N) return;
+  auto& s=samples[i];
+  s.telemetry=telemetry;
+  s.commands=commands && regs[i].point.writable;
+  if (!s.commands) {
+    s.queued=false;
+    if (i==active) { ebusCancel(); flight=Stage::Idle; dropJob("A parancspárosítás megszűnt"); }
+  }
+  if (!s.commands && !telemetry && !local(i)) s.valid=false;
+  updateSubscriptions();
+}
+void setLocalReadMask(uint32_t mask) {
+  if (mask==localMask) return;
+  const uint32_t previous=localMask;
+  localMask=mask;
+  for (size_t i=0;i<N;++i) {
+    if ((previous & (uint32_t(1)<<i)) && !local(i) && !samples[i].telemetry && !samples[i].commands)
+      samples[i].valid=false;
+  }
+  updateSubscriptions();
+}
+bool responding() {
+  return ready && identified && !conflictLatched && !elapsed(millis(),lastReply,ReplyAge);
+}
+bool readLocal(size_t i,float& value) { return i<N && local(i) && fresh(i,value); }
+bool read(size_t i,float& value) { return i<N && samples[i].telemetry && fresh(i,value); }
 bool startScan() {
   if (scanning()) return true;
   for (auto& result:scanValues) result=ScanValue::Pending;
@@ -350,10 +377,12 @@ bool command(size_t i,double value) {
 }
 void cancelCommands() {
   for (auto& s:samples) s.queued=false;
+  // A Miniserver disconnect must not cancel an independent, read-only LCD poll.
+  if (localMask && active==NoPoint) return;
   // A read may be in flight, or idle SYN generation may still be active.
   if (!scanFlight(flight)) { ebusCancel(); flight=Stage::Idle; }
   dropJob("A kapcsolat megszűnt, a függő parancs törölve");
-  invalidate();
+  if (!localMask) invalidate();
 }
 const char* status() {
   if (ready && ebusAddressConflict()) return "eBUS címütközés (0x31), a küldés letiltva";
@@ -365,7 +394,7 @@ void tick() {
   if (!ready || (!hasLinks && !scanning()) || conflictLatched) return;
   if (ebusAddressConflict()) {
     cancelScan("eBUS címütközés (0x31)");
-    cancelCommands(); conflictLatched=true; return;
+    cancelCommands(); ebusCancel(); invalidate(); conflictLatched=true; return;
   }
   const uint32_t now=millis();
   if (scanning() && elapsed(now,scan.startedAt,180000)) cancelScan("A kézi kiolvasás időkorlátja lejárt");
@@ -375,7 +404,11 @@ void tick() {
   for (int n=0;n<4 && ebusPassive(r);++n) {
     if (!identified || r.destination!=Slave || r.primary!=0x50 || r.secondary!=0x22 || r.requestLength!=3) continue;
     uint16_t reg=uint16_t(r.request[1]) | (uint16_t(r.request[2])<<8), v;
-    if (r.request[0]==checksum(reg) && word(r,v)) store(reg,v,now);
+    if (r.request[0]==checksum(reg) && word(r,v)) { lastReply=now; store(reg,v,now); }
+  }
+  if (localMask && identified && elapsed(now,lastReply,ReplyAge)) {
+    invalidate();
+    lastIdent=now-10000;
   }
   if (flight!=Stage::Idle) {
     if (elapsed(now,started,4000)) {
@@ -415,16 +448,30 @@ void tick() {
   }
   if (!elapsed(now,lastBus,1000)) return;
   if (hasTelemetry && (!scanning() || pollBetweenScanReads)) {
-    for (size_t n=0;n<N;++n) {
-      size_t i=pollCursor; pollCursor=(pollCursor+1)%N;
-      auto& s=samples[i];
-      if (!s.telemetry || !elapsed(now,s.polled,PollAge)) continue;
-      // Service due live points even late in a slow scan. One wire reply
-      // supplies both views if this register is still missing from the snapshot.
-      const Stage op=scanning() && scanValues[i]==ScanValue::Pending?Stage::ScanRead:Stage::Poll;
-      if (submit(op,regs[i].number,now)) s.polled=now;
-      pollBetweenScanReads=false;
-      return;
+    // Under sustained load give paired telemetry three turns for each local-only
+    // read. Idle slots go to either consumer. Queued writes always run above.
+    const bool localTurn=localMask && pairedPolls>=3;
+    for (int pass=0;pass<(localMask?2:1);++pass) {
+      const bool localOnly=pass==0?localTurn:!localTurn;
+      size_t& cursor=localOnly?localCursor:pollCursor;
+      for (size_t n=0;n<N;++n) {
+        size_t i=cursor; cursor=(cursor+1)%N;
+        auto& s=samples[i];
+        const bool wanted=localOnly?(local(i) && !s.telemetry):s.telemetry;
+        if (!wanted || !elapsed(now,s.polled,PollAge)) continue;
+        // Service due live points even late in a slow scan. One wire reply
+        // supplies both views if this register is still missing from the snapshot.
+        const Stage op=scanning() && scanValues[i]==ScanValue::Pending?Stage::ScanRead:Stage::Poll;
+        if (submit(op,regs[i].number,now)) {
+          s.polled=now;
+          if (localMask) {
+            if (localOnly) pairedPolls=0;
+            else if (pairedPolls<3) ++pairedPolls;
+          }
+        }
+        pollBetweenScanReads=false;
+        return;
+      }
     }
   }
   if (scanning()) {

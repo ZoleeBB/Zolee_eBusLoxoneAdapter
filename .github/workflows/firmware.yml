@@ -21,6 +21,12 @@ jobs:
           "$RUNNER_TEMP/loxone-test"
           g++ -std=c++17 -Wno-deprecated-declarations tests/ota_stream.cpp -lcrypto -o "$RUNNER_TEMP/ota-test"
           "$RUNNER_TEMP/ota-test"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/display_scene.cpp firmware/display_scene.cpp firmware/display_pixels.S -Wa,-Iassets/display/pixels -o "$RUNNER_TEMP/display-test"
+          "$RUNNER_TEMP/display-test"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -DROUND_PANEL_HOST_TEST tests/display_io.cpp firmware/display.cpp firmware/display_scene.cpp firmware/display_pixels.S -Wa,-Iassets/display/pixels -o "$RUNNER_TEMP/display-io-test"
+          "$RUNNER_TEMP/display-io-test"
+          "$RUNNER_TEMP/display-io-test" legacy
+          "$RUNNER_TEMP/display-io-test" saved
           python3 -B tests/ota_package.py
           bash scripts/test_ebus.sh
       - uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db # v2

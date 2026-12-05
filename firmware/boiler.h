@@ -19,6 +19,10 @@ void begin();
 void tick();
 void setLinked(size_t index, bool telemetry, bool commands);
 bool read(size_t index, float& value);
+// Local read-only consumers share the scheduler and cache with paired telemetry.
+void setLocalReadMask(uint32_t mask);
+bool readLocal(size_t index, float& value);
+bool responding();
 enum class ScanState : uint8_t { Idle, Running, Complete, Failed };
 enum class ScanValue : uint8_t { Pending, Available, Unavailable };
 struct ScanInfo {

@@ -1,5 +1,6 @@
 #include "../firmware/loxone_stream.h"
 #include <cassert>
+#include <initializer_list>
 #include <limits>
 
 using namespace LoxoneWire;
@@ -32,6 +33,18 @@ int main() {
     state.observe(std::numeric_limits<double>::quiet_NaN()); assert(!state.pending);
     state.observe(54.5); assert(state.pending && state.input==54.5);
     state={}; state.observe(56); assert(!state.pending); // reconnect
+    // Unlike a boiler command, the display follows the level in the first table.
+    for (double initial : {0.0,1.0}) {
+        ValueState gate;
+        auto receive = [&](double v) { if (binaryLevel(v)) gate.observe(v,true); };
+        receive(0.5); assert(!gate.seen && !gate.pending);
+        receive(initial); assert(gate.pending && gate.input==initial);
+        receive(-1); receive(std::numeric_limits<double>::quiet_NaN());
+        assert(gate.pending && gate.input==initial);
+        gate.pending=false;
+        receive(initial); assert(!gate.pending);
+        receive(1-initial); assert(gate.pending && gate.input==1-initial);
+    }
 
     header[1]=0; header[4]=2;
     const uint8_t json[]={'{','}'};
