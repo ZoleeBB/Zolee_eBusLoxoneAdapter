@@ -3,7 +3,7 @@
 #include <IPAddress.h>
 
 namespace AdapterNet {
-void begin();
+void begin(bool displayOwnsSpi = false);
 void tick();
 bool connected();
 bool provisioning();

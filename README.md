@@ -4,16 +4,81 @@
 
 A firmware egy **WOLF FGB-28** kazánt köt össze a helyi **Loxone Gen2 Miniserverrel** az **eBUS Adapter Stick C6** segítségével. A Loxone beállíthatja a kazán előremenő hőmérsékletét, a használati melegvíz (HMV) tárolójának célhőmérsékletét és a kazán programját. A mért értékek és az állapotok visszajelzésként megjelenhetnek a Loxone-ban. A Stick önállóan működik, külön ebusd kiszolgáló nélkül.
 
-[Legújabb kiadás](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest) · [Kazánkompatibilitás](#kazánkompatibilitás) · [Első telepítés](#első-telepítés) · [Üzemmódok](#üzemmódok) · [Loxone-párosítás](#loxone-párosítás) · [Hibakeresés](#hibakeresés)
+[Legújabb kiadás](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest) · [Kazánkompatibilitás](#kazánkompatibilitás) · [Első telepítés](#első-telepítés) · [Opcionális körkijelző](#opcionális-körkijelző) · [Üzemmódok](#üzemmódok) · [Loxone-párosítás](#loxone-párosítás) · [Hibakeresés](#hibakeresés)
 
 | Az illesztés része | Támogatott összeállítás |
 | --- | --- |
 | Kazán | WOLF FGB-28 saját kezelőpanellel, BM-2 nélkül, külső hőmérséklet-érzékelővel, E1 termosztátkontaktussal és külön HMV-tárolóval |
 | Adapter | ESP32-C6 alapú eBUS Adapter Stick C6, 4 MB flash, USB-C tápellátás |
-| Hálózat | Elsődlegesen USR-ES1 / W5500 Ethernet-modul, alternatívaként 2,4 GHz-es Wi-Fi |
+| Hálózat | 2,4 GHz-es Wi-Fi. Kijelző nélkül az opcionális USR-ES1 / W5500 Ethernet-modul elsőbbséget élvez. |
+| Kijelző | Opcionális Waveshare 35079, 1,85″, 360 × 360, közvetlen QSPI |
 | Miniserver | Loxone Gen2, v17-es helyi API, tanúsítvány-ellenőrzéssel védett WebSocket (WSS) |
 
 A C6-fordítás, a virtuális eBUS-on végzett próbák és a gazdagépes regressziós tesztek automatizáltak. A tényleges FGB-28, a Stick és a Miniserver együttes helyszíni ellenőrzése még hátravan. Első próbához az előremenő **mért** hőmérsékletét párosítsd, és hasonlítsd össze a kazán előlapján látható értékkel. [Tesztek és fordítások](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/actions/workflows/firmware.yml)
+
+## Opcionális körkijelző
+
+A **Waveshare 35079 – 1,85″, 360 × 360 pixeles, kerek IPS** közvetlenül a Stickre köthető. A képet az ESP32-C6 küldi a modul ST77916 vezérlőjére, négy adatvezetékes QSPI-n. A CST816S érintésvezérlő ebben a projektben nincs bekötve. A kijelző nélküli és a kijelzős adapterhez ugyanaz a firmware telepíthető. A kijelző alapértelmezésben ki van kapcsolva, a korábbi firmware-ről frissítő eszközökön is. [Waveshare adatlap](https://docs.waveshare.com/1.85inch_Touch_LCD_Module) · [Kamami termékoldal](https://kamami.pl/en/tftips-displays/1210155-1-85inch-touch-lcd-display-module-360-360-resolution-262k-color-qspi-and-i2c-communication-bui.html)
+
+### Tápellátás és bekötés
+
+A **Stick USB-C aljzatára 5 V**, a **kijelző P1 csatlakozójára külön, stabilizált 3,3 V** kerüljön. A Stick USB-oldali GND-je, a 3,3 V-os kimenet GND-je és a kijelző GND-je legyen közös. A kijelző árama így a külső stabilizátorból folyik. A P1/VCC a TXS0108E szintillesztő Stick felőli tápját is meghatározza, ezért ehhez a közvetlen ESP32-C6 bekötéshez a 3,3 V-os kimenetet használd. A Stick gyártója a Stickhez önmagában 5 V-on legalább 400 mA-re képes tápegységet ajánl. A Stick 3,3 V-os lábán rendelkezésre álló tartalékáram és a kijelző teljes fényerős áramfelvétele nincs megadva. Az eBUS két vezetéke csak a Stick **eBUS** kapcsaira csatlakozik. [Stick tápellátás és csatlakozók](https://adapter.ebusd.eu/v5-c6/stick.en.html) · [Waveshare ESP32 bekötési példa](https://docs.waveshare.com/1.85inch_Touch_LCD_Module/User-Guide-ESP32)
+
+**KAmod ProtoSupply használatakor** a modul USB-C bemenetére 5 V-os, legalább 2 A-es tápegység kerüljön. A **J1 = 3,3 V** állásban a **V1/J4 (+, GND)** táplálja a kijelzőt. A **J5 = 5 V** állásban a **V2/J7 (+, GND)** adhat tápot a Sticknek, például vezetékezhető USB-A aljzaton és USB-A–USB-C kábelen keresztül. Az USB-C a ProtoSupply bemenete, a két kimenete tüskesor. A V1 ág folyamatos határa 300 mA. Az első bekapcsoláskor ellenőrizd a polaritást és a két feszültséget, majd teljes fényerőn mérd meg a 3,3 V-os ág áramát és feszültségét a kijelzőnél. [KAmod ProtoSupply kiosztás és terhelhetőség](https://wiki.kamamilabs.com/index.php?title=KAmod_ProtoSupply)
+
+Az alábbi számozás a kijelző **P1, 15 pólusú, 1,25 mm osztású GH** csatlakozójára vonatkozik. A Kamami csomagjában benne van a 15 pólusú GH-kábel. A kábel ereit a panel lábszámozása alapján azonosítsd. A Stick oszlopában a **2/4** jelölés a **2-es tüskesor 4-es lábát** jelenti. A két panel közötti vezetékek legyenek rövidek a közös dobozban. [A Kamami csomag tartalma](https://kamami.pl/en/tftips-displays/1210155-1-85inch-touch-lcd-display-module-360-360-resolution-262k-color-qspi-and-i2c-communication-bui.html)
+
+| Kijelző P1 láb | Jel | Hová kösd |
+| ---: | --- | --- |
+| 1 | VCC | Külső stabilizált **3,3 V** |
+| 2 | GND | A tápegység és a Stick közös, USB-oldali GND-je |
+| 3 | LCD_IO0 | Stick **GPIO4**, **2/4** |
+| 4 | LCD_IO1 | Stick **GPIO3**, **1/1** |
+| 5 | LCD_IO2 | Stick **GPIO2**, **1/2** |
+| 6 | LCD_IO3 | Stick **GPIO7**, **2/1** |
+| 7 | LCD_SCLK | Stick **GPIO5**, **2/3** |
+| 8 | LCD_CS | Stick **GPIO6**, **2/2** |
+| 9 | LCD_TE | Szabadon marad |
+| 10 | Reset | Szabadon marad |
+| 11 | LCD_BL | Ugyanarra a külső **3,3 V**-ra, mint a P1/1. Magas szinttel a háttérvilágítás teljes fényerőn világít. |
+| 12, 13 | TP_SDA, TP_SCL | Szabadon marad |
+| 14 | Reset | Szabadon marad |
+| 15 | TP_INT | Szabadon marad |
+
+A gyártói táblázat P1/10-re LCD_RST, P1/14-re TP_RST jelet ír. A P1 kapcsolási rajzán ez a két jel fordítva szerepel. A gyári GH-példa mindkét resetvezetéket szabadon hagyja. A firmware az LCD-t QSPI-paranccsal állítja alaphelyzetbe. A hat QSPI-jel, a VCC, a GND és a BL kiosztása a két forrásban egyezik. A Stick **1/3–1/5** lábainak kiosztása nyákverziótól függ. A fenti vezetékezés ezekre a lábakra nem támaszkodik. A kijelző külső 3,3 V-os tápját ne kösd össze a Stick saját 3,3 V-os táppontjával. A két panelt együtt helyezd feszültség alá. [Stick gyártói tüskesorábra](https://adapter.ebusd.eu/v5-c6/stick.en.html#pin-headers-functions) · [Waveshare P1 lábtáblázat](https://docs.waveshare.com/1.85inch_Touch_LCD_Module#interface-description) · [Waveshare kapcsolási rajz, P1 és Q2](https://github.com/waveshareteam/1.85inch-Touch-LCD-Module/blob/e4d634559c16aa44c878889d9eedc9f5469542f9/schematic/1.85inch%20Touch%20LCD%20Module.pdf) · [Gyári GH-példa](https://docs.waveshare.com/1.85inch_Touch_LCD_Module/User-Guide-ESP32)
+
+### Engedélyezés és működés
+
+1. Állítsd be a Stick Wi-Fi-kapcsolatát, és az otthoni hálózatról jelentkezz be a webes kezelőfelületére. A W5500 és a kijelző ugyanazt a hat GPIO-t használja. Egyszerre egy modul csatlakozhat.
+2. A **Helyi kijelző** részen kapcsold be a **Waveshare 35079 körkijelző engedélyezése** kapcsolót, majd mentsd. A módosítás újraindítja a Sticket. Kijelzős módban az Ethernet-keresés is szünetel.
+3. Áramtalanítva végezd el a bekötést. A következő indítás után a weboldal a **Waveshare 35079 üzemkész** állapotot mutatja, vagy kiírja az indítási hiba okát. Hibás bekötés javítása után indítsd újra a Sticket. A külön táplált BL miatt a szoftveres kikapcsolás után a háttérfény tápfeszültség alatt marad.
+
+A kijelző **öt másodpercenként** veszi át a legutóbbi érvényes méréseket. A változó számok, ikonok és ívszegmensek helyét rajzolja újra, teljes képet az első megjelenítéskor és háttérváltáskor küld. A képet legfeljebb négy soros részletekben továbbítja. A grafika flashben van, a pixelpuffer 2880 bájt. A kijelző és a Loxone osztozik a kazán mérésein. A kazánparancsok elsőbbséget kapnak, firmware-frissítés közben a kijelző saját lekérdezései és a rajzolás szünetelnek. Kikapcsolt kijelzőnél a firmware kihagyja az LCD inicializálását, grafikai pufferét és minden kijelzőhöz tartozó lekérdezést.
+
+Felül az **eBUS** pont akkor zöld, ha az adapter azonosította az FGB-28-at és van friss kazánválasz. Húsz másodperc válaszhiány után a következő képernyőfrissítéskor pirosra vált, a régi mérések helyén vonás jelenik meg. Alul a **Zolee Loxone - eBus** név alatt a **Loxone** pont a hitelesített Miniserver-kapcsolatot mutatja. Mindkét jelző független. Az **E1** zárt érintkezője fűtési igényt jelez. A forró radiátor akkor jelenik meg, amikor a kazán fűtési üzemállapotot jelent. A körív a mért égőmoduláció 0–100%-os skálája.
+
+**Kijelző Loxone nélkül.** A Miniserver vagy a Wi-Fi kiesésekor a helyi kijelzés tovább követi a kazánt. Ha a kazánvíz eközben felmelegszik, az új hőmérséklet ugyanúgy megjelenik. Ehhez egyetlen Loxone UUID-t sem kell kitölteni. A kijelző saját, csak olvasási listáján 16 adatpont szerepel.
+
+| Mit használ a kijelző? | Kazánadatpontok |
+| --- | --- |
+| Program, aktuális feladat, E1 | `program`, `operating`, `thermostat` |
+| Fűtési és tárolóhőmérséklet, célértékek | `flow`, `flow_target`, `return`, `dhw`, `dhw_set` |
+| Külső hőmérséklet, füstgáz, nyomás | `outdoor`, `flue`, `pressure` |
+| Láng, égőteljesítmény, égőhiba | `flame`, `modulation`, `burner_fault` |
+| Szivattyú működése és fordulatszáma | `pump`, `pump_speed` |
+
+Az öt másodperc a **képernyő** ellenőrzési időköze. A firmware az érvényes passzív buszválaszokat is felhasználja, saját kérésből ugyanazt a regisztert leghamarabb 15 másodperc után olvassa újra. Így a kijelző bekapcsolása egy már párosított értékhez sem indít második lekérdezéssorozatot.
+
+### Látványtervek a kijelző saját felbontásában
+
+![A hat képernyő a fűtés, HMV-készítés, várakozás, készenlét, E1 fűtésigény és eBUS-kapcsolatvesztés mintaértékeivel](assets/display/attekintes.png)
+
+| Fűtés és HMV | Várakozás és készenlét | Kapcsolat és fűtési igény |
+| --- | --- | --- |
+| [Aktív fűtés](assets/display/01-futes.png) | [Szunyókáló kazán](assets/display/03-szunyokalo-kazan.png) | [Zárt E1, indulásra vár](assets/display/05-hoigeny-erkezett.png) |
+| [HMV-készítés](assets/display/02-hmv-keszites.png) | [Kikapcsolva](assets/display/04-kikapcsolva.png) | [Megszakadt eBUS, élő Loxone](assets/display/06-ebus-megszakadt.png) |
+
+A hat 360 × 360 képet a firmware renderelőjével pixelenként egyező RGB565 referenciához ellenőrizzük. A bekötést a gyártói dokumentáció alapján ellenőriztük. A közös tápos indítás, a háttérvilágítás árama és az élő kazánnal működő teljes összeállítás helyszíni próbája még hátravan.
 
 ## Kazánkompatibilitás
 
@@ -60,7 +125,7 @@ esptool --chip esp32c6 --port COM5 read-flash 0x0 0x400000 original-stick-c6.bin
 esptool --chip esp32c6 --port COM5 write-flash 0x0 zolee-ebus-c6-factory.bin
 ```
 
-**2. Hálózati csatlakozás.**
+**2. Hálózati csatlakozás.** Kijelzős módban a Stick Wi-Fi-t használ.
 
 | Indításkor | Teendő |
 | --- | --- |
@@ -89,6 +154,8 @@ Az üres mező kikapcsolja az adott irányt. A parancshoz és a visszajelzéshez
 Az **Adapter üzemideje** (`uptime`) sorhoz rendelj numerikus virtuális bemenetet, perc mértékegységgel. Az érték az indítás óta eltelt egész percek száma. Kapcsolódás után megérkezik az aktuális érték, majd percenként változik. Újraindításkor nulláról kezdődik. A párosítás önmagában nem indít eBUS-forgalmat. Ha például három percig nincs értékváltozás, a Loxone jelezhet adapter- vagy kapcsolathibát. Az életjel az adapter és a Miniserver kapcsolatát mutatja, a kazán elérhetőségét külön kazán-visszajelzéssel követheted.
 
 ### Mikor kérdez az adapter a kazántól?
+
+Az alábbi táblázat a kikapcsolt kijelzőre vonatkozik. Engedélyezett és azonosított kijelzőnél a helyben megjelenített értékeket párosítás és Miniserver-kapcsolat nélkül is olvassa. Ugyanazon regiszter egyetlen válasza a kijelzőt és a Loxone-visszajelzést is frissíti.
 
 | Loxone-párosítás | Az adapter által indított eBUS-forgalom |
 | --- | --- |
@@ -137,7 +204,7 @@ A szivattyút és a váltószelepet a kazán saját szabályozója működteti. 
 ## Hálózat és idő
 
 - **Címzés.** A webfelületen DHCP vagy fix IPv4-cím, maszk, átjáró és DNS adható meg. A címbeállítás a LAN-ra és a Wi-Fi kliensre egyaránt vonatkozik. Mentés után az új címen nyitható meg az oldal.
-- **Újracsatlakozás.** Kábelkihúzáskor az adapter mentett Wi-Fi esetén arra vált, a LAN visszatérésekor ismét a kábelt használja. A mentett Wi-Fi kapcsolatot 15 másodpercenként próbálja újra. Egy korábban élő LAN-kapcsolat megszakadása önmagában nem nyit nyilvános beállítóhálózatot.
+- **Újracsatlakozás.** Ethernet-modulos kivitelnél kábelkihúzáskor az adapter mentett Wi-Fi esetén arra vált, a LAN visszatérésekor ismét a kábelt használja. A mentett Wi-Fi kapcsolatot 15 másodpercenként próbálja újra. Egy korábban élő LAN-kapcsolat megszakadása önmagában nem nyit nyilvános beállítóhálózatot.
 - **Pontos idő.** A DHCP 42-es opciójában érkezett NTP-kiszolgáló az első. Ennek hiányában az adapter a kézzel megadott NTP-címet választja. Ha egyik sincs és a nyilvános tartalék engedélyezett, a `pool.ntp.org` szolgáltatót keresi. Fix IP-nél például a helyi NAS NTP-címe adható meg.
 - **Teljesen helyi üzem.** Állíts be helyi NTP-kiszolgálót, kapcsold ki a nyilvános NTP-tartalékot és az éjféli GitHub-frissítést. A webfelület összes állománya az adapter flashmemóriájában van. A firmware működéséhez nem kell MQTT, felhőből letöltött buszleírás vagy interneten keresztül elért Miniserver.
 

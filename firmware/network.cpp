@@ -41,7 +41,7 @@ NetworkUDP portalDns;
 String accessPoint, lastScan = "[]";
 enum class Trial { Idle, Connecting, Failed, Saved };
 Trial trial = Trial::Idle;
-bool hasStorage, ethStarted, ethConfigured, sawEthernet, wifiActive, portal, dnsActive;
+bool useEthernet, hasStorage, ethStarted, ethConfigured, sawEthernet, wifiActive, portal, dnsActive;
 bool triedRadio, hadUplink, restarting, scanRequested;
 enum class Probe { Waiting, InProgress, Ready };
 std::atomic<Probe> ethProbe{Probe::Waiting};
@@ -265,7 +265,8 @@ String escapeSsid(const String &ssid) {
 }
 }  // namespace
 
-void begin() {
+void begin(bool displayOwnsSpi) {
+  useEthernet = !displayOwnsSpi;
   bootAt = millis();
   hasStorage = prefs.begin("adapter-net", false);
   if (hasStorage && prefs.getBool("reset-pending", false)) hasStorage = finishNetworkReset();
@@ -292,12 +293,12 @@ void begin() {
   esp_sntp_servermode_dhcp(config.dhcp);
   esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
   seedTimeServer();
-  startEthernetProbe();
+  if (useEthernet) startEthernetProbe();
 }
 
 void tick() {
   if (restarting && elapsed(restartAt, 1100)) ESP.restart();
-  if (!ethStarted) {
+  if (useEthernet && !ethStarted) {
     const Probe probe = ethProbe.load();
     if (probe == Probe::Ready) {
       ethStarted = true;
@@ -318,7 +319,7 @@ void tick() {
       if (!ETH.hasIP()) seedTimeServer();
       hadUplink = false;
     }
-  } else if (elapsed(bootAt, kLinkGraceMs)) {
+  } else if (!useEthernet || elapsed(bootAt, kLinkGraceMs)) {
     bool retry = !triedRadio || elapsed(lastRadioAttempt, kRetryMs);
     if (saved.ssid[0]) {
       if (retry && !WiFi.STA.connected()) startStation(saved);

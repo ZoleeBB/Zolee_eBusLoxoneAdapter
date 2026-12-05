@@ -5,6 +5,7 @@
 #include <mbedtls/platform_util.h>
 
 #include "adapter_points.h"
+#include "display.h"
 #include "loxone.h"
 #include "network.h"
 #include "ota.h"
@@ -70,10 +71,12 @@ void serviceBridge(bool online) {
 void setup() {
   Serial.begin(115200);
   Boiler::begin();
-  AdapterNet::begin();
+  const bool displayEnabled = AdapterDisplay::configured();
+  AdapterNet::begin(displayEnabled);
   AdapterOta::begin();
   configureLoxone();
   AdapterWeb::begin();
+  if (displayEnabled) AdapterDisplay::begin();
   // Preserve the pinned C6 core's idle-task policy. Only a completed loop feeds this task.
   const esp_task_wdt_config_t config{120000, 0, true};
   esp_err_t err=esp_task_wdt_reconfigure(&config);
@@ -90,7 +93,9 @@ void loop() {
   AdapterOta::tick(online, AdapterWeb::nightlyEnabled());
   const bool updating = AdapterOta::updating();
   if (updating) Boiler::cancelScan("A kézi kiolvasás firmware-frissítés miatt megszakadt.");
+  if (AdapterDisplay::running()) AdapterDisplay::pause(updating);
   serviceBridge(online && !updating);
+  if (!updating && AdapterDisplay::running()) AdapterDisplay::tick(linkedSession);
   if (watchdogActive) esp_task_wdt_reset();
   delay(2);
 }

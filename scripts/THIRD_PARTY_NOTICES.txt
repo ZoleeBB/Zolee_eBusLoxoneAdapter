@@ -732,3 +732,12 @@ Apache License, version 2.0
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+Waveshare 1.85inch Touch LCD Module (35079) ST77916 register settings
+https://github.com/waveshareteam/1.85inch-Touch-LCD-Module/tree/e4d634559c16aa44c878889d9eedc9f5469542f9/example/ESP-IDF/1.85-S3-test/main/LCD_Driver
+The ST77916 component credits Espressif Systems (Shanghai) CO LTD, 2023, Apache-2.0.
+The firmware stores the two GH panel revisions' register sequences in packed form.
+
+The display uses rasterized Barlow Condensed and Barlow Semi Condensed glyphs.
+Copyright 2017 The Barlow Project Authors. SIL Open Font License 1.1.
+Full notice: assets/display/Barlow-OFL.txt in the corresponding source revision.

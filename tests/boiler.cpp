@@ -80,6 +80,51 @@ void testPairedTraffic() {
   Boiler::setLinked(flow,false,false);
 }
 
+void testReadOnlyDisplay() {
+  const size_t outdoor=indexOf("outdoor"), flow=indexOf("flow"), target=indexOf("dhw_set");
+  const auto writesBefore=writes.size();
+  const uint32_t mask=(1u<<outdoor)|(1u<<flow)|(1u<<target);
+  registers[12]=215; registers[13]=450; registers[19]=500;
+  Boiler::setLocalReadMask(mask);
+  reads.clear(); cycle(8000);
+  float value;
+  assert(Boiler::responding());
+  assert(Boiler::readLocal(flow,value) && value==45 && !Boiler::read(flow,value));
+  assert(!Boiler::command(target,55)); // Display sampling never opens the write path.
+  assert(std::count(reads.begin(),reads.end(),13)==1);
+  Boiler::setLinked(flow,true,false);
+  assert(Boiler::read(flow,value) && value==45);
+  reads.clear(); cycle(16000);
+  assert(std::count(reads.begin(),reads.end(),13)==1); // shared register, one request
+  Boiler::cancelCommands();
+  Boiler::setLinked(flow,false,false);
+  assert(Boiler::responding() && Boiler::readLocal(flow,value) && !Boiler::read(flow,value));
+  // The actual bridge removed every Loxone mapping. Both a previously shared
+  // point and a never-mapped display point must now follow NEW boiler readings.
+  registers[13]=431;
+  registers[12]=73;
+  reads.clear();
+  cycle(35000);
+  assert(Boiler::responding());
+  assert(std::count(reads.begin(),reads.end(),13)>=2 && std::count(reads.begin(),reads.end(),12)>=2);
+  assert(Boiler::readLocal(flow,value) && std::abs(value-43.1f)<0.001f);
+  assert(Boiler::readLocal(outdoor,value) && std::abs(value-7.3f)<0.001f);
+  assert(!Boiler::read(flow,value) && !Boiler::read(outdoor,value));
+  // No successful replies. Issuing retries must not keep the eBUS dot green.
+  queueBusy=true; cycle(22000);
+  assert(!Boiler::responding() && !Boiler::readLocal(flow,value));
+  registers[13]=390; queueBusy=false; cycle(10000);
+  assert(Boiler::responding() && Boiler::readLocal(flow,value) && value==39);
+  // Many overdue Loxone points still leave a bounded share for local-only data.
+  for (size_t i=0;i<Boiler::count();++i) if (i!=flow) Boiler::setLinked(i,true,false);
+  reads.clear(); cycle(55000);
+  assert(std::count(reads.begin(),reads.end(),13)>=2);
+  assert(std::count(reads.begin(),reads.end(),10010)>=1);
+  for (size_t i=0;i<Boiler::count();++i) Boiler::setLinked(i,false,false);
+  Boiler::setLocalReadMask(0);
+  const auto after=submissions;
+  cycle(65000); assert(submissions==after && writes.size()==writesBefore);
+}
 void finishScan() {
   for (unsigned ms=0; ms<185000 && Boiler::scanInfo().state==Boiler::ScanState::Running; ms+=50) {
     cycle(50);
@@ -347,6 +392,7 @@ int main() {
   Boiler::setLinked(dhw,false,false); assert(!Boiler::command(dhw,50));
   for (size_t i=0;i<Boiler::count();++i) Boiler::setLinked(i,false,false);
   cycle(); auto before=submissions; cycle(); assert(submissions==before);
+  testReadOnlyDisplay();
   testManualScan();
   testLiveDuringScan();
   testCommandDuringScan();

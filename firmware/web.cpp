@@ -13,6 +13,7 @@
 #include <memory>
 #include <new>
 #include "adapter_points.h"
+#include "display.h"
 #include "loxone.h"
 #include "network.h"
 #include "ota.h"
@@ -409,6 +410,7 @@ const char adminPage[] PROGMEM = R"HTML(<!doctype html><html lang="hu"><head><me
 <section><h2>Hálózat és pontos idő</h2><form id="network"><label><input type="checkbox" name="dhcp"> Automatikus IP-cím (DHCP)</label><div class="row" id="staticFields"><label>IP-cím<input name="ip"></label><label>Alhálózati maszk<input name="mask"></label><label>Átjáró<input name="gateway"></label><label>DNS-kiszolgáló<input name="dns"></label></div><label>Helyi NTP-kiszolgáló (opcionális IPv4-cím)<input name="ntp"></label><label><input type="checkbox" name="publicNtp"> Külső NTP engedélyezése tartalékként</label><button>Hálózat mentése és újraindítás</button></form></section>
 <section><h2>Loxone Miniserver</h2><form id="loxone"><div class="row"><label>Név vagy IP-cím<input name="host" maxlength="127"></label><label>WSS-port<input name="port" type="number" min="1" max="65535" required></label></div><div class="row"><label>Felhasználónév<input name="user" maxlength="64" autocomplete="off"></label><label>Új Miniserver-jelszó<input name="password" type="password" maxlength="128" autocomplete="new-password"><small>Üresen a tárolt jelszó marad érvényben.</small></label></div><label>Megbízható CA-tanúsítvány (PEM)<textarea name="ca" rows="4" maxlength="4096" spellcheck="false"></textarea></label>
 <h3>Kazán és Loxone közötti értékpárok</h3><p>Az üres UUID kikapcsolja az adott irányt. A kazán visszajelzése egy Loxone virtuális bemenetre küldhető. Vezérléshez egy ettől különálló Loxone állapot UUID-je szükséges.</p><label>Választás a Loxone projektből (opcionális)<input id="structure" type="file" accept=".json,application/json"><small>A LoxAPP3.json fájlt a böngésződ olvassa be. Az ESP32-re csak a kiválasztott UUID-k kerülnek.</small></label><small id="pickerStatus"></small><datalist id="inputUUIDs"></datalist><datalist id="stateUUIDs"></datalist><button type="button" class="secondary" id="readBoiler" aria-describedby="scanNote">Kazán olvasása</button><small id="scanNote" aria-live="polite">Egyszer végigolvassa az összes adatpontot, a párosítatlanokat is.</small><div id="points"></div><button>Loxone-beállítások mentése és újraindítás</button></form></section>
+<section><h2>Helyi kijelző</h2><form id="display"><label><input type="checkbox" name="enabled"> Waveshare 35079 körkijelző engedélyezése</label><small>A kijelző és a W5500 azonos lábakat használ. Kijelzővel a hálózati kapcsolat Wi-Fi-n működik.</small><p>Állapot: <output id="displayState"></output></p><button>Kijelzőbeállítás mentése</button></form></section>
 <section><h2>Firmware-frissítés</h2><p>Telepített verzió: <output id="version"></output><br>Frissítés állapota: <output id="otaStatus"></output></p><form id="updates"><label><input type="checkbox" name="nightly"> GitHub-kiadások ellenőrzése és telepítése éjfélkor (budapesti idő)</label><button class="secondary">Ütemezés mentése</button></form><form id="upload"><label>Kézi frissítőcsomag (.ota)<input required type="file" name="firmware" accept=".ota"></label><button>Csomag telepítése és újraindítás</button></form></section></div><div role="status" id="notice"></div></main></body></html>)HTML";
 
 const char adminJs[] PROGMEM = R"JS(
@@ -473,6 +475,7 @@ async function config(){const c=await request('/api/config'), n=$('network').ele
  for(const k of ['ip','gateway','mask','dns','ntp'])n[k].value=c.network[k]||'';
  for(const k of ['dhcp','publicNtp'])n[k].checked=c.network[k];staticFields();
  for(const k of ['host','user','port','ca'])l[k].value=c.loxone[k];l.password.value='';
+ $('display').elements.enabled.checked=c.display;
  $('points').replaceChildren(...c.points.map(drawPoint));$('updates').elements.nightly.checked=c.nightly;}
 function scheduleStatus(delay){
  clearTimeout(statusTimer);
@@ -515,6 +518,7 @@ async function refreshLiveStatus(){
  if(revision!==scanRevision)return;
  $('connection').textContent=s.connection+' · '+s.address;
  $('miniserver').textContent=s.loxone;$('bus').textContent=s.boiler;
+ $('displayState').textContent=s.displayState;
  $('otaStatus').textContent=s.ota;$('version').textContent=s.version;
  showScan(s.scan,s.values);for(const v of s.values)showReading(v);
  }catch(e){
@@ -544,6 +548,7 @@ form('login',async data=>{await request('/api/login',data);$('login').reset();ms
 $('logout').onclick=async()=>{try{await request('/api/logout',{});location.reload();}catch(e){msg(e.message);}};
 form('network',async data=>msg((await request('/api/network',data)).message));
 form('loxone',async data=>msg((await request('/api/loxone',data)).message));
+form('display',async data=>msg((await request('/api/display',data)).message));
 form('updates',async data=>msg((await request('/api/updates',data)).message));
 form('upload',async data=>{msg('Frissítőcsomag feltöltése…');msg((await request('/api/upload',data.get('firmware'),true)).message);});
 init().catch(e=>msg(e.message));
@@ -574,6 +579,7 @@ void settings() {
   http.setContentLength(CONTENT_LENGTH_UNKNOWN);
   http.send(200, "application/json", "");
   http.sendContent(String("{\"network\":") + AdapterNet::addressSettingsJson() +
+    ",\"display\":" + (AdapterDisplay::configured() ? "true":"false") +
     ",\"nightly\":" + (nightly ? "true":"false") + ",\"loxone\":{\"host\":" + quote(server.host) +
     ",\"port\":" + String(server.port ? server.port : 443) + ",\"user\":" + quote(server.user) + ",\"ca\":");
   http.sendContent(quote(server.ca));
@@ -618,7 +624,7 @@ void status() {
   const uint32_t age = scanStartedUs ? (esp_timer_get_time() - scanStartedUs) / 1000000 : 0;
   http.sendContent(String("{\"address\":") + quote(AdapterNet::address().c_str()) +
     ",\"connection\":" + quote(AdapterNet::wired() ? "Ethernet" : "Wi-Fi") +
-    ",\"loxone\":" + quote(Loxone::status()) + ",\"boiler\":" + quote(Boiler::status()) +
+    ",\"loxone\":" + quote(Loxone::status()) + ",\"displayState\":" + quote(AdapterDisplay::status()) + ",\"boiler\":" + quote(Boiler::status()) +
     ",\"version\":" + String(AdapterOta::version()) + ",\"ota\":" + quote(AdapterOta::status()) +
     ",\"scan\":{\"state\":" + quote(scanStateName(scan.state)) + ",\"finished\":" + String(scan.finished) +
     ",\"total\":" + String(Boiler::count()) + ",\"message\":" + quote(scan.message ? scan.message : "") +
@@ -782,6 +788,16 @@ void begin() {
     reply(200,"A hálózati beállítások mentve. Újraindítás után az új címen csatlakozhatsz.");
   });
   http.on("/api/loxone",HTTP_POST,saveLoxone);
+  http.on("/api/display",HTTP_POST,[]{
+    if (!requireAdmin(true)) return;
+    if (AdapterOta::updating() || rebootPending) return reply(409,"Másik művelet van folyamatban.");
+    const bool enabled=http.hasArg("enabled");
+    if (enabled==AdapterDisplay::configured()) return reply(200,"A kijelzőbeállítás már érvényes.");
+    if (!AdapterDisplay::save(enabled)) return reply(503,"A kijelzőbeállítás mentése sikertelen.");
+    reply(200,"A kijelzőbeállítás mentve. Az adapter újraindul.");
+    rebootAt=millis()+1200;
+    rebootPending=true;
+  });
   http.on("/api/updates",HTTP_POST,[]{
     if (!requireAdmin(true)) return;
     const bool enabled = http.hasArg("nightly");
