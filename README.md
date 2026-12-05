@@ -1,6 +1,6 @@
 # Zolee eBUS – Loxone adapter
 
-![Zolee eBUS × Loxone adapter a WOLF FGB-28 kazánhoz, Ethernet-modullal szerelt ESP32-C6 Stickkel](assets/branding/readme-banner.jpg)
+![Zolee eBUS × Loxone – eBUS Adapter Stick C6 és Waveshare 35079 körkijelző a WOLF FGB-28 fűtési nézetével](assets/branding/readme-banner.jpg)
 
 A firmware egy **WOLF FGB-28** kazánt köt össze a helyi **Loxone Gen2 Miniserverrel** az **eBUS Adapter Stick C6** segítségével. A Loxone beállíthatja a kazán előremenő hőmérsékletét, a használati melegvíz (HMV) tárolójának célhőmérsékletét és a kazán programját. A mért értékek és az állapotok visszajelzésként megjelenhetnek a Loxone-ban. A Stick önállóan működik, külön ebusd kiszolgáló nélkül.
 
