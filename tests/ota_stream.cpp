@@ -62,12 +62,14 @@ Buffer makePackage(uint32_t version = 6) {
     return all;
 }
 
-bool receive(const Buffer &bytes, size_t chunk, uint32_t quarantined = 0) {
+bool receive(const Buffer &bytes, size_t chunk, uint32_t quarantined = 0,
+             uint32_t expectedRelease = 0, uint32_t expectedPackageSize = 0) {
     Receiver receiver;
     selected = false;
     bool ok = true;
     for (size_t pos = 0; ok && pos < bytes.size(); pos += chunk)
-        ok = receiver.feed(bytes.data() + pos, std::min(chunk, bytes.size() - pos), 5, quarantined);
+        ok = receiver.feed(bytes.data() + pos, std::min(chunk, bytes.size() - pos), 5, quarantined,
+                           expectedRelease, expectedPackageSize);
     if (ok) ok = receiver.finish();
     receiver.reset();
     assert(selected == ok && !active);
@@ -90,5 +92,11 @@ int main() {
     auto other = good; other[56 + 490] ^= 55;
     SHA256(other.data() + 56, other.size() - 56, other.data() + 24);
     assert(!receive(other, 31) && !receive(good, 42, 6));
+    assert(receive(good, 7, 0, 6, good.size()));
+    assert(!receive(good, 7, 0, 7, good.size()));
+    assert(!receive(good, 7, 0, 5, good.size()));
+    assert(!receive(good, 7, 0, 6, good.size() + 1));
+    assert(!receive(good, 7, 0, 6, good.size() - 1));
+    assert(!receive(good, 7, 0, 6, sizeof(Envelope) - 1));
     invalidApp = true; assert(!receive(good, 37));
 }

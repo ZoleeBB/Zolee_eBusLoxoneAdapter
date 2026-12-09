@@ -31,7 +31,8 @@ static_assert(sizeof(Envelope) == 56 && sizeof(kMagic) == 17);
 
 class Receiver {
 public:
-    bool feed(const uint8_t *bytes, size_t count, uint32_t installed, uint32_t failedBuild) {
+    bool feed(const uint8_t *bytes, size_t count, uint32_t installed, uint32_t failedBuild,
+              uint32_t expectedRelease = 0, uint32_t expectedPackageSize = 0) {
         if (headerBytes < sizeof(header)) {
             const size_t n = std::min(count, sizeof(header) - headerBytes);
             memcpy(reinterpret_cast<uint8_t *>(&header) + headerBytes, bytes, n);
@@ -42,6 +43,11 @@ public:
             if (memcmp(header.magic, kMagic, sizeof(header.magic)) != 0)
                 return fail("Másik eszközhöz tartozó vagy hibás OTA fájl");
             if (header.version == 0) return fail("Érvénytelen kiadásszám");
+            if (expectedRelease && header.version != expectedRelease)
+                return fail("A kiadásszám nem egyezik a közzétett csomagéval");
+            if (expectedPackageSize &&
+                (expectedPackageSize < sizeof(header) || header.length != expectedPackageSize - sizeof(header)))
+                return fail("A firmware mérete nem egyezik a közzétett csomagéval");
             if (header.version == failedBuild) {
                 current = true;
                 return fail("Ezt a kiadást a rendszer már visszaállította");

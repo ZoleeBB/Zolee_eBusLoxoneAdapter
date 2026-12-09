@@ -3,6 +3,9 @@ Zolee eBUS–Loxone adapter — firmware dependencies
 Firmware and C6 port sources, build instructions and license:
 https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter
 The release tag identifies the source used to build these images.
+Exact project source and build scripts accompany this release in zolee-ebus-c6-source.tar.gz.
+The public release manifest links the versioned images, source archives and notices:
+https://zolee.hu/firmware/ebus-loxone-adapter/stable.json
 
 Embedded eBUS protocol library
 Copyright (C) 2012–2026 Roland Jax and contributors, GPL-3.0-or-later.

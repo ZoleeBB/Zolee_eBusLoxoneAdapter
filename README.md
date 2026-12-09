@@ -4,7 +4,7 @@
 
 A firmware egy **WOLF FGB-28** kazánt köt össze a helyi **Loxone Gen2 Miniserverrel** az **eBUS Adapter Stick C6** segítségével. A Loxone beállíthatja a kazán előremenő hőmérsékletét, a használati melegvíz (HMV) tárolójának célhőmérsékletét és a kazán programját. A mért értékek és az állapotok visszajelzésként megjelenhetnek a Loxone-ban. A Stick önállóan működik, külön ebusd kiszolgáló nélkül.
 
-[Legújabb kiadás](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest) · [Kazánkompatibilitás](#kazánkompatibilitás) · [Első telepítés](#első-telepítés) · [Opcionális körkijelző](#opcionális-körkijelző) · [Üzemmódok](#üzemmódok) · [Loxone-párosítás](#loxone-párosítás) · [Hibakeresés](#hibakeresés)
+[Zolee.hu frissítési jegyzék](https://zolee.hu/firmware/ebus-loxone-adapter/stable.json) · [GitHub-kiadások](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest) · [Kazánkompatibilitás](#kazánkompatibilitás) · [Első telepítés](#első-telepítés) · [Opcionális körkijelző](#opcionális-körkijelző) · [Üzemmódok](#üzemmódok) · [Loxone-párosítás](#loxone-párosítás) · [Hibakeresés](#hibakeresés)
 
 | Az illesztés része | Támogatott összeállítás |
 | --- | --- |
@@ -221,7 +221,7 @@ A szivattyút és a váltószelepet a kazán saját szabályozója működteti. 
 - **Címzés.** A webfelületen DHCP vagy fix IPv4-cím, maszk, átjáró és DNS adható meg. A címbeállítás a LAN-ra és a Wi-Fi kliensre egyaránt vonatkozik. Mentés után az új címen nyitható meg az oldal.
 - **Újracsatlakozás.** Ethernet-modulos kivitelnél kábelkihúzáskor az adapter mentett Wi-Fi esetén arra vált, a LAN visszatérésekor ismét a kábelt használja. A mentett Wi-Fi kapcsolatot 15 másodpercenként próbálja újra. Egy korábban élő LAN-kapcsolat megszakadása önmagában nem nyit nyilvános beállítóhálózatot.
 - **Pontos idő.** A DHCP 42-es opciójában érkezett NTP-kiszolgáló az első. Ennek hiányában az adapter a kézzel megadott NTP-címet választja. Ha egyik sincs és a nyilvános tartalék engedélyezett, a `pool.ntp.org` szolgáltatót keresi. Fix IP-nél például a helyi NAS NTP-címe adható meg.
-- **Teljesen helyi üzem.** Állíts be helyi NTP-kiszolgálót, kapcsold ki a nyilvános NTP-tartalékot és az éjféli GitHub-frissítést. A webfelület összes állománya az adapter flashmemóriájában van. A firmware működéséhez nem kell MQTT, felhőből letöltött buszleírás vagy interneten keresztül elért Miniserver.
+- **Teljesen helyi üzem.** Állíts be helyi NTP-kiszolgálót, kapcsold ki a nyilvános NTP-tartalékot és az éjféli firmware-frissítést. A webfelület összes állománya az adapter flashmemóriájában van. A firmware működéséhez nem kell MQTT, felhőből letöltött buszleírás vagy interneten keresztül elért Miniserver.
 
 ### Folyamatos üzem és memória
 
@@ -231,7 +231,7 @@ Az adapter önállóan újracsatlakozik hálózati vagy Miniserver-kiesés után
 
 ## Kiadás és frissítés
 
-A `main` ágra kerülő módosításból a sikeres tesztek és fordítás után a GitHub Actions kiadást készít. A frissítéshez válaszd a telepítés módjának megfelelő fájlt.
+A `main` ágra kerülő módosításból a GitHub Actions sikeres tesztek és fordítás után továbbra is GitHub-kiadást készít. A Zolee.hu tükre ugyanazokat a kiadási fájlokat teszi elérhetővé. A [stabil frissítési jegyzékben](https://zolee.hu/firmware/ebus-loxone-adapter/stable.json) a fájlnévhez tartozó `browser_download_url` a verzióhoz rögzített cím. A frissítéshez válaszd a telepítés módjának megfelelő fájlt; az alábbi GitHub-linkek a repóhoz hozzáférők számára megmaradnak.
 
 | Felhasználás | Kiadási fájl |
 | --- | --- |
@@ -239,7 +239,13 @@ A `main` ágra kerülő módosításból a sikeres tesztek és fordítás után 
 | Már telepített adapter kézi frissítése a webes **Firmware-frissítés** panelen | [zolee-ebus-c6.ota](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest/download/zolee-ebus-c6.ota) |
 | A letöltött fájlok SHA-256 ellenőrzőösszegei | [SHA256SUMS](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest/download/SHA256SUMS) |
 
-Az automatikus frissítő budapesti idő szerint éjfélkor ellenőrzi a legfrissebb kiadást. Átmeneti hibánál az éjfél utáni órában újrapróbálkozik. Az újabb firmware-t a másik alkalmazáspartícióra írja, ellenőrzi a célhardvert, a verziót, a SHA-256 összeget és az ESP-képet, majd újraindul. Az új program 30 másodperc futás és a beállítástár elérhetőségének ellenőrzése után igazolja vissza az indítást. Az automatikus letöltést TLS és a GitHub kiadási helye hitelesíti. A csomaghoz külön kiadói aláírás nem tartozik.
+Az engedélyezett automatikus frissítő budapesti idő szerint éjfélkor a zolee.hu stabil jegyzékét ellenőrzi. Átmeneti hibánál az éjfél utáni órában újrapróbálkozik. Ha a jegyzék még nincs fenn vagy átmenetileg elérhetetlen, a nyilvánosan hozzáférhető régi GitHub-kiadás az átmeneti tartalék. Hibás jegyzék, eltérő csomag vagy ellenőrzőösszeg esetén nincs ilyen visszaesés. Az újabb firmware a másik alkalmazáspartícióra kerül. Az aktiválás előtt az adapter a közzétett csomag méretét és SHA-256 összegét, a célhardvert, a verziót, a firmware-ellenőrzőösszeget és az ESP-képet is ellenőrzi. Az új program 30 másodperc futás és a beállítástár elérhetőségének ellenőrzése után igazolja vissza az indítást. Az automatikus letöltést a készülék TLS-tanúsítvány-ellenőrzéssel hitelesíti. A csomaghoz külön kiadói aláírás nem tartozik. A kézi `.ota` feltöltés változatlanul működik.
+
+**Átállás már telepített eszközön.** A régi firmware csak a GitHubot ismeri. A repó elérhetőségének megváltoztatása előtt telepítsd az új címet ismerő átmeneti kiadást, és ellenőrizd a frissítést a zolee.hu-ról tényleges ESP32-C6 Sticken. Ha a GitHub már nem érhető el a régi készülékről, töltsd fel ugyanazt a kiadást kézzel. Csak az új firmware vált át magától a zolee.hu-ra. Az eszközbe nem kerül GitHub-token.
+
+**Kiadási és forráscsomagok.** A `zolee-ebus-c6-source.tar.gz` a kiadáshoz tartozó pontos projektforrást és buildszkripteket tartalmazza; az `ebus-c6-source.tar.gz` a fordításkor használt, módosított eBUS-könyvtár, a `THIRD_PARTY_NOTICES.txt` a függőségek tájékoztatója. A firmware GPL-3.0-or-later licencű. A GitHub-repó láthatósága nem helyettesíti a megfelelő forrás és a licenctájékoztatók biztosítását a binárisok terjesztésekor; ezeket az azonos verzióhoz tartozó fájlokkal együtt kell elérhetővé tenni. A licenc nem változott.
+
+Az azonnali tükrözési kéréshez opcionális `ZOLEE_OTA_DISPATCH_TOKEN` GitHub Actions titok használható, amely csak a ZoleeHU tükrözési munkafolyamatának indítására jogosít. Ha nincs beállítva, a ZoleeHU időzített szinkronja veszi át a sikeres kiadást. A webtárhely belépési adatai nem kerülnek ebbe a repóba vagy a készülékbe.
 
 ## Hibakeresés
 

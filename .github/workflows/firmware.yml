@@ -11,6 +11,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
+      - name: Set an isolated Arduino library directory
+        run: echo "ARDUINO_DIRECTORIES_USER=$RUNNER_TEMP/arduino-user" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Test boiler state, Loxone frames and OTA before cross-compiling
         run: |
@@ -38,8 +40,21 @@ jobs:
           arduino-cli core update-index --additional-urls "$index"
           arduino-cli core install esp32:esp32@3.3.8 --additional-urls "$index"
           arduino-cli lib install ArduinoJson@7.4.2
+      - name: Test the hosted release manifest parser with the pinned ArduinoJson
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I "$ARDUINO_DIRECTORIES_USER/libraries/ArduinoJson/src" tests/ota_release.cpp \
+            -o "$RUNNER_TEMP/ota-release-test"
+          "$RUNNER_TEMP/ota-release-test"
       - name: Compile C6 firmware and package the OTA image
-        run: bash scripts/build.sh "$RUNNER_TEMP/release" "$GITHUB_RUN_NUMBER"
+        run: |
+          set -euo pipefail
+          bash scripts/build.sh "$RUNNER_TEMP/release" "$GITHUB_RUN_NUMBER"
+          git archive --prefix=zolee-ebus-c6/ --format=tar.gz \
+            -o "$RUNNER_TEMP/release/zolee-ebus-c6-source.tar.gz" "$GITHUB_SHA"
+          cd "$RUNNER_TEMP/release"
+          sha256sum zolee-ebus-c6-source.tar.gz >> SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: c6-images
@@ -78,5 +93,26 @@ jobs:
           else
             gh release create "$tag" release/* --target "$GITHUB_SHA" "${args[@]}" \
               "${pin[@]}" --title "eBUS C6 $tag" \
-              --notes "USB: zolee-ebus-c6-factory.bin (0x0). Webes és éjféli OTA: zolee-ebus-c6.ota. Forrás: $GITHUB_SHA"
+              --notes "USB: zolee-ebus-c6-factory.bin (0x0). OTA: zolee-ebus-c6.ota. Forrás: zolee-ebus-c6-source.tar.gz és ebus-c6-source.tar.gz ($GITHUB_SHA)."
+          fi
+
+  mirror:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Request Zolee.hu firmware mirror (optional)
+        env:
+          GH_TOKEN: ${{ secrets.ZOLEE_OTA_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "Immediate Zolee.hu mirror is not configured; scheduled reconciliation remains available."
+            exit 0
+          fi
+          tag="v1.0.${GITHUB_RUN_NUMBER}"
+          if ! gh workflow run firmware-mirror.yml --repo ZoleeBB/ZoleeHU --ref main \
+            -f product=ebus-loxone-adapter -f tag="$tag"; then
+            echo "::warning::Could not request the Zolee.hu mirror; the GitHub release is intact and reconciliation can retry."
           fi
