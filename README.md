@@ -245,7 +245,7 @@ Az engedélyezett automatikus frissítő budapesti idő szerint éjfélkor a zol
 
 **Kiadási és forráscsomagok.** A `zolee-ebus-c6-source.tar.gz` a kiadáshoz tartozó pontos projektforrást és buildszkripteket tartalmazza; az `ebus-c6-source.tar.gz` a fordításkor használt, módosított eBUS-könyvtár, a `THIRD_PARTY_NOTICES.txt` a függőségek tájékoztatója. A firmware GPL-3.0-or-later licencű. A GitHub-repó láthatósága nem helyettesíti a megfelelő forrás és a licenctájékoztatók biztosítását a binárisok terjesztésekor; ezeket az azonos verzióhoz tartozó fájlokkal együtt kell elérhetővé tenni. A licenc nem változott.
 
-Az azonnali tükrözési kéréshez opcionális `ZOLEE_OTA_DISPATCH_TOKEN` GitHub Actions titok használható, amely csak a ZoleeHU tükrözési munkafolyamatának indítására jogosít. Ha nincs beállítva, a ZoleeHU időzített szinkronja veszi át a sikeres kiadást. A webtárhely belépési adatai nem kerülnek ebbe a repóba vagy a készülékbe.
+Az azonnali tükrözési kéréshez opcionális `ZOLEE_OTA_DISPATCH_TOKEN` GitHub Actions titok használható egy ZoleeHU repóra korlátozott, `Actions: write` jogosultságú hitelesítővel. Az eBUS-munkafolyamat csak a tükrözési munkafolyamatot hívja. Ha nincs beállítva, a ZoleeHU időzített szinkronja veszi át a sikeres kiadást. A webtárhely belépési adatai nem kerülnek ebbe a repóba vagy a készülékbe.
 
 ## Hibakeresés
 
