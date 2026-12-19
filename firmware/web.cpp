@@ -10,8 +10,6 @@
 #include <esp_timer.h>
 #include <mbedtls/pkcs5.h>
 #include <mbedtls/platform_util.h>
-#include <memory>
-#include <new>
 #include "adapter_points.h"
 #include "display.h"
 #include "modbus.h"
@@ -416,7 +414,7 @@ const char adminPage[] PROGMEM = R"HTML(<!doctype html><html lang="hu"><head><me
 <div id="admin" hidden><section><h1>Adapter állapota</h1><div class="row"><div><small>Hálózat</small><output id="connection"></output></div><div><small>Miniserver</small><output id="miniserver"></output></div><div><small>eBUS</small><output id="bus"></output></div></div><button id="logout" class="secondary">Kijelentkezés</button></section>
 <section><h2>Hálózat és pontos idő</h2><form id="network"><label><input type="checkbox" name="dhcp"> Automatikus IP-cím (DHCP)</label><div class="row" id="staticFields"><label>IP-cím<input name="ip"></label><label>Alhálózati maszk<input name="mask"></label><label>Átjáró<input name="gateway"></label><label>DNS-kiszolgáló<input name="dns"></label></div><label>Helyi NTP-kiszolgáló (opcionális IPv4-cím)<input name="ntp"></label><label><input type="checkbox" name="publicNtp"> Külső NTP engedélyezése tartalékként</label><button>Hálózat mentése és újraindítás</button></form></section>
 <section><h2>Modbus TCP</h2><form id="modbus"><label>Miniserver IPv4-címe<input name="client" maxlength="15"><small>Üresen a szerver kikapcsol. TCP-port 502, eszközcím 1.</small></label><label><input type="checkbox" name="gate"> Kijelző aktivitásának vezérlése Modbuson</label><button>Mentés és újraindítás</button></form>
-<details><summary>Modbus-regisztertábla</summary>
+<details><summary>Modbus-regisztertábla</summary><p>0-alapú címek. A nyers számot oszd a táblázatban megadott osztóval. A 33–34-es regiszter bitjei jelzik az érvényes méréseket. A 35-ös regiszter a kazánparancs eredménye: 0 = nincs, 1 = folyamatban, 2 = megerősítve, 3 = sikertelen.</p>
 )HTML"
 #include "modbus_table.inc"
 R"HTML(</details></section>
@@ -646,7 +644,7 @@ void saveModbus() {
   if (!http.hasArg("client")) return reply(400,"Hiányzó címmező.");
   const String text=http.arg("client");
   IPAddress ip(0,0,0,0);
-  if (text.length() && (!ip.fromString(text) || ip.toString()!=text || !ip[0] || ip[0]>=224 || ip[0]==127))
+  if (text.length() && (strspn(text.c_str(),"0123456789.")!=text.length() || !ip.fromString(text) || ip.toString()!=text || !ip[0] || ip[0]>=224 || ip[0]==127))
     return reply(400,"Érvénytelen Miniserver IPv4-cím.");
   uint8_t next[]={ip[0],ip[1],ip[2],ip[3],uint8_t(http.hasArg("gate"))};
   if (prefs.putBytes("modbus",next,sizeof(next))!=sizeof(next)) return reply(503,"Sikertelen mentés.");

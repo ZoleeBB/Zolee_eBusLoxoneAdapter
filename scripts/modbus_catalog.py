@@ -64,7 +64,7 @@ def files():
         tag = "td" if i else "th"
         markup.append("<tr>" + "".join(f"<{tag}>{html.escape(v)}</{tag}>" for v in row) + "</tr>")
     markup.append('</table></div>)TABLE"')
-    return {f"templates/{TEMPLATE}": '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode"),
+    return {f"templates/{TEMPLATE}": '\ufeff<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode"),
             "docs/modbus.md": "\n".join(markdown), "firmware/modbus_table.inc": "\n".join(markup)}
 
 
@@ -75,7 +75,7 @@ if __name__ == "__main__":
     for path, content in files().items():
         target = ROOT / path
         if args.check:
-            if target.read_text() != content + "\n":
+            if target.read_text(encoding="utf-8") != content + "\n":
                 raise SystemExit(f"Regenerate {path}")
         else:
-            target.write_text(content + "\n")
+            target.write_text(content + "\n", encoding="utf-8")

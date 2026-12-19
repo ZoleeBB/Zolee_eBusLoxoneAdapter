@@ -1,23 +1,28 @@
-#include "modbus.h"
 #include "modbus_frame.h"
+#ifdef MODBUS_HOST_TEST
+#include "../tests/modbus_socket_stub.h"
+#else
+#include "modbus.h"
 #include "adapter_points.h"
 #include "display.h"
 #include "network.h"
 #include <NetworkServer.h>
 #include <NetworkClient.h>
 #include <lwip/sockets.h>
+#endif
 #include <errno.h>
 #include <math.h>
 
 namespace AdapterModbus {
 namespace {
-IPAddress allowed(0,0,0,0);
+IPAddress allowed{uint32_t(0)};
 bool gate, listening, seen, displayRequest=true;
 NetworkServer server(502,1);
 NetworkClient client;
 uint8_t frame[ModbusFrame::Capacity];
 size_t received, target=6, sent, outgoing;
-uint32_t lastRequest, progress;
+uint32_t lastRequest, progress, uptimeSnapshot;
+uint32_t lastListenAttempt=0U-5000U;
 void resetFrame() { received=sent=outgoing=0; target=6; }
 void closeClient() { client.stop(); resetFrame(); }
 uint8_t readRegister(uint8_t fc,uint16_t address,uint16_t& value) {
@@ -34,8 +39,8 @@ uint8_t readRegister(uint8_t fc,uint16_t address,uint16_t& value) {
     return 0;
   }
   switch (address) {
-    case 30: value=AdapterPoints::uptimeMinutes()>>16; break;
-    case 31: value=AdapterPoints::uptimeMinutes(); break;
+    case 30: value=uptimeSnapshot>>16; break;
+    case 31: value=uptimeSnapshot; break;
     case 32: value=Boiler::responding(); break;
     case 33: case 34: {
       value=0;
@@ -73,7 +78,12 @@ const char* status() {
 void tick(bool online) {
   const bool enable=online && uint32_t(allowed);
   if (enable!=listening) {
-    if (enable) server.begin();
+    if (enable) {
+      if (millis()-lastListenAttempt<5000) return;
+      lastListenAttempt=millis();
+      server.begin();
+      if (!server) { server.end(); return; }
+    }
     else { closeClient(); server.end(); seen=false; Boiler::cancelCommands(); }
     listening=enable;
     for (size_t i=0;i<Boiler::count();++i)
@@ -103,6 +113,7 @@ void tick(bool online) {
   received+=n; progress=now;
   if (received!=target) return;
   if (target==6) { target=ModbusFrame::frameSize(frame); if (!target) closeClient(); return; }
+  uptimeSnapshot=AdapterPoints::uptimeMinutes();
   outgoing=ModbusFrame::reply(frame,received,readRegister,writeRegister);
   if (!outgoing) { closeClient(); return; }
   if (!(frame[7]&0x80)) { seen=true; lastRequest=now; }

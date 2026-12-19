@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Modbus Title="Zolee eBUS – WOLF FGB-28" Comment="" Channel="1">
   <Info templateType="7" minVersion="15000227" />
   <ModbusCmd Title="Előremenő beállítás (H54 = 0)" Comment="" ModbusAddress="0" ModbusCmd="4" ModbusDataType="33" Unit="&lt;v.1&gt; °C" Analog="true" Sensor="true" SourceValHigh="10" DestValHigh="1" ModbusPollingCycle="10" />

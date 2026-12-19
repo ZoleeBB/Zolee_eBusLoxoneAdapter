@@ -7,7 +7,6 @@ namespace AdapterPoints {
 inline size_t uptimeIndex() { return Boiler::count(); }
 inline size_t displayActiveIndex() { return Boiler::count()+1; }
 inline size_t count() { return Boiler::count()+2; }
-inline bool hasFeedback(size_t index) { return index<=uptimeIndex(); }
 inline const Boiler::Point& point(size_t index) {
   static constexpr Boiler::Point uptime{"uptime","Adapter üzemideje","perc",false};
   static constexpr Boiler::Point display{"display_active","Kijelző aktív","",true};

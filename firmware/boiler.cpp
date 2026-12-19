@@ -273,7 +273,6 @@ void complete(const EbusResult& r,uint32_t now) {
 }
 size_t count() { return N; }
 const Point& point(size_t i) { return regs[i].point; }
-bool isProgramControl(size_t i) { return i==Program || i==Enable; }
 void begin() {
   ready=ebusBegin();
   if (!ready) busText="Az eBUS illesztő nem indult el";
@@ -427,7 +426,7 @@ void tick() {
     }
     return;
   }
-  if (active!=NoPoint && elapsed(now,jobSince,JobAge) && next!=Stage::Verify) dropJob("A parancs időkorlátja lejárt");
+  if (active!=NoPoint && elapsed(now,jobSince,next==Stage::Verify ? JobAge+5000 : JobAge)) dropJob("A parancs időkorlátja lejárt");
   if (!elapsed(now,lastBus,next==Stage::Verify?1000:350)) return;
   if (next==Stage::Variant) { submit(next,363,now); return; }
   if (active==NoPoint) {

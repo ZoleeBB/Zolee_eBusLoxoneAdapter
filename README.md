@@ -211,13 +211,12 @@ Az automatikus frissítő budapesti idő szerint éjfélkor ellenőrzi a legfris
 
 ## Fordítás és források
 
-Arduino CLI 1.3.1, Arduino-ESP32 3.3.8, ArduinoJson 7.4.2, Git, Python 3 és Bash szükséges. A build rögzített commitból készíti elő az eBUS-könyvtárat. Ez a letöltés a fordítógépen történik.
+Arduino CLI 1.3.1, Arduino-ESP32 3.3.8, Git, Python 3 és Bash szükséges. A build rögzített commitból készíti elő az eBUS-könyvtárat. Ez a letöltés a fordítógépen történik.
 
 ```bash
 index=https://espressif.github.io/arduino-esp32/package_esp32_index.json
 arduino-cli core update-index --additional-urls "$index"
 arduino-cli core install esp32:esp32@3.3.8 --additional-urls "$index"
-arduino-cli lib install ArduinoJson@7.4.2
 bash scripts/build.sh build 1
 ```
 

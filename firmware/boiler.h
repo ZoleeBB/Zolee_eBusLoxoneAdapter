@@ -14,7 +14,6 @@ struct Point {
 // Methods run in the Arduino loop. Keep keys stable across firmware releases.
 size_t count();
 const Point& point(size_t index);
-bool isProgramControl(size_t index);
 void begin();
 void tick();
 void setLinked(size_t index, bool telemetry, bool commands);
