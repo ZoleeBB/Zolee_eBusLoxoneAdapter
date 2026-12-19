@@ -12,13 +12,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Test boiler state, Loxone frames and OTA before cross-compiling
+      - name: Test boiler state, Modbus frames and OTA before cross-compiling
         run: |
           set -euo pipefail
           g++ -std=c++17 -DBOILER_HOST_TEST tests/boiler.cpp firmware/boiler.cpp -o "$RUNNER_TEMP/boiler-test"
           "$RUNNER_TEMP/boiler-test"
-          g++ -std=c++17 -Wall -Wextra -Werror -pedantic tests/loxone_stream.cpp -o "$RUNNER_TEMP/loxone-test"
-          "$RUNNER_TEMP/loxone-test"
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic tests/modbus_frame.cpp -o "$RUNNER_TEMP/modbus-test"
+          "$RUNNER_TEMP/modbus-test"
+          python3 scripts/modbus_catalog.py --check
           g++ -std=c++17 -Wno-deprecated-declarations tests/ota_stream.cpp -lcrypto -o "$RUNNER_TEMP/ota-test"
           "$RUNNER_TEMP/ota-test"
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/display_scene.cpp firmware/display_scene.cpp firmware/display_pixels.S -Wa,-Iassets/display/pixels -o "$RUNNER_TEMP/display-test"

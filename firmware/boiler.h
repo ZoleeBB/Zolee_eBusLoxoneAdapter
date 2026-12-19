@@ -38,6 +38,9 @@ void cancelScan(const char* reason);
 ScanInfo scanInfo();
 ScanValue scanValue(size_t index, float& value);
 // Accepted changes are checked against the live boiler and then read back.
+uint16_t commandResult();
+unsigned wireScale(size_t index);
+bool legalCommand(size_t index,double value);
 bool command(size_t index, double value);
 void cancelCommands();
 const char* status();

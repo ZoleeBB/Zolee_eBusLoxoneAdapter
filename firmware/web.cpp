@@ -14,7 +14,7 @@
 #include <new>
 #include "adapter_points.h"
 #include "display.h"
-#include "loxone.h"
+#include "modbus.h"
 #include "network.h"
 #include "ota.h"
 
@@ -77,7 +77,7 @@ class PanelServer : public WebServer {
     if (count && phase==Phase::Form) {
       for (size_t i=0;i<count;++i) {
         const uint8_t c=bytes[pos+i];
-        if (!c || (c=='&' && ++separators>2*Loxone::MaxPoints+8)) return reject(400);
+        if (!c || (c=='&' && ++separators>12)) return reject(400);
       }
       if (!body.concat(reinterpret_cast<const char*>(bytes+pos),count)) return reject(503);
     }
@@ -181,7 +181,7 @@ class PanelServer : public WebServer {
       return 0;
     }
     if (!type.startsWith("application/x-www-form-urlencoded")) return 415;
-    if (_clientContentLength>(_currentUri=="/api/loxone" ? 16384 : 1024)) return 413;
+    if (_clientContentLength>1024) return 413;
     if (_clientContentLength && !body.reserve(_clientContentLength)) return 503;
     return 0;
   }
@@ -211,6 +211,12 @@ class PanelServer : public WebServer {
 PanelServer http;
 
 Preferences prefs;
+// Packed IPv4 octets and the display gate in one atomic NVS record.
+uint8_t mbConfig[5]{};
+String clientAddress() {
+  IPAddress ip(mbConfig);
+  return uint32_t(ip) ? ip.toString() : String();
+}
 struct AdminRecord {
   uint8_t salt[16];
   uint8_t digest[32];
@@ -409,8 +415,12 @@ const char adminPage[] PROGMEM = R"HTML(<!doctype html><html lang="hu"><head><me
 <section id="loginPanel" hidden><h1 id="loginTitle">Bejelentkezés</h1><form id="login"><label id="codeField" hidden>Párosítási kód<small>Nyisd meg az USB soros konzolt (115200 baud), majd küldd el a pair parancsot sorvéggel. Az aktuális kód újraindításkor is megjelenik.</small><input name="code" maxlength="32" autocomplete="off"></label><label>Adminisztrátori jelszó<input id="adminPassword" name="password" type="password" required minlength="12" maxlength="128" autocomplete="current-password"></label><button id="loginButton">Bejelentkezés</button></form></section>
 <div id="admin" hidden><section><h1>Adapter állapota</h1><div class="row"><div><small>Hálózat</small><output id="connection"></output></div><div><small>Miniserver</small><output id="miniserver"></output></div><div><small>eBUS</small><output id="bus"></output></div></div><button id="logout" class="secondary">Kijelentkezés</button></section>
 <section><h2>Hálózat és pontos idő</h2><form id="network"><label><input type="checkbox" name="dhcp"> Automatikus IP-cím (DHCP)</label><div class="row" id="staticFields"><label>IP-cím<input name="ip"></label><label>Alhálózati maszk<input name="mask"></label><label>Átjáró<input name="gateway"></label><label>DNS-kiszolgáló<input name="dns"></label></div><label>Helyi NTP-kiszolgáló (opcionális IPv4-cím)<input name="ntp"></label><label><input type="checkbox" name="publicNtp"> Külső NTP engedélyezése tartalékként</label><button>Hálózat mentése és újraindítás</button></form></section>
-<section><h2>Loxone Miniserver</h2><form id="loxone"><div class="row"><label>Név vagy IP-cím<input name="host" maxlength="127"></label><label>WSS-port<input name="port" type="number" min="1" max="65535" required></label></div><div class="row"><label>Felhasználónév<input name="user" maxlength="64" autocomplete="off"></label><label>Új Miniserver-jelszó<input name="password" type="password" maxlength="128" autocomplete="new-password"><small>Üresen a tárolt jelszó marad érvényben.</small></label></div><label>Megbízható CA-tanúsítvány (PEM)<textarea name="ca" rows="4" maxlength="4096" spellcheck="false"></textarea></label>
-<h3>Kazán és Loxone közötti értékpárok</h3><p>Az üres UUID kikapcsolja az adott irányt. A kazán visszajelzése egy Loxone virtuális bemenetre küldhető. Vezérléshez egy ettől különálló Loxone állapot UUID-je szükséges.</p><label>Választás a Loxone projektből (opcionális)<input id="structure" type="file" accept=".json,application/json"><small>A LoxAPP3.json fájlt a böngésződ olvassa be. Az ESP32-re csak a kiválasztott UUID-k kerülnek.</small></label><small id="pickerStatus"></small><datalist id="inputUUIDs"></datalist><datalist id="stateUUIDs"></datalist><button type="button" class="secondary" id="readBoiler" aria-describedby="scanNote">Kazán olvasása</button><small id="scanNote" aria-live="polite">Egyszer végigolvassa az összes adatpontot, a párosítatlanokat is.</small><div id="points"></div><button>Loxone-beállítások mentése és újraindítás</button></form></section>
+<section><h2>Modbus TCP</h2><form id="modbus"><label>Miniserver IPv4-címe<input name="client" maxlength="15"><small>Üresen a szerver kikapcsol. TCP-port 502, eszközcím 1.</small></label><label><input type="checkbox" name="gate"> Kijelző aktivitásának vezérlése Modbuson</label><button>Mentés és újraindítás</button></form>
+<details><summary>Modbus-regisztertábla</summary>
+)HTML"
+#include "modbus_table.inc"
+R"HTML(</details></section>
+<section><h2>Kazánadatok</h2><button type="button" class="secondary" id="readBoiler">Kazán olvasása</button><small id="scanNote" aria-live="polite"></small><div id="points"></div></section>
 <section><h2>Helyi kijelző</h2><form id="display"><label><input type="checkbox" name="enabled"> Waveshare 35079 körkijelző engedélyezése</label><small>A kijelző és a W5500 azonos lábakat használ. Kijelzővel a hálózati kapcsolat Wi-Fi-n működik.</small>
 <label for="brightness">Fényerő · <output id="brightnessValue" for="brightness"></output></label><input id="brightness" name="brightness" type="range" min="0" max="100" step="1" value="100" aria-describedby="brightnessNote"><small id="brightnessNote">A fényerő mentéskor érvényesül. Csak az engedélyezés módosítása indítja újra az adaptert.</small>
 <p>Állapot: <output id="displayState"></output></p><button>Kijelzőbeállítás mentése</button></form></section>
@@ -437,53 +447,16 @@ async function readRequest(path,data=null){
 function showPanels(auth,first){$('admin').hidden=!auth;$('loginPanel').hidden=auth;$('codeField').hidden=!first;
   $('login').elements.code.required=first;$('loginTitle').textContent=first?'Adminisztrátori jelszó létrehozása':'Bejelentkezés';
   $('adminPassword').autocomplete=first?'new-password':'current-password';$('loginButton').textContent=first?'Fiók létrehozása':'Bejelentkezés';}
-function field(name,title,value){
-  const label=document.createElement('label'),input=document.createElement('input');
-  label.textContent=title;input.name=name;input.value=value;input.maxLength=36;input.setAttribute('list',name.startsWith('a_')?'inputUUIDs':'stateUUIDs');input.spellcheck=false;label.append(input);return label;
-}
-const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-(?:[a-f0-9]{4}-)?[a-f0-9]{12,16}$/i;
-function loadStructure(project){
-  if(!project || !project.controls || typeof project.controls!=='object')throw Error('Hiányzik a controls lista.');
-  const inputs=new Map(),states=new Map();
-  function add(map,id,label){
-    if(typeof id==='string' && (id.length===35||id.length===36) && uuid.test(id) && !map.has(id)){if(map.size>=15000)throw Error('Túl sok választható adatpont.');map.set(id,label);}
-  }
-  const queue=Object.entries(project.controls);
-  for(let i=0;i<queue.length;i++){
-    if(queue.length>15000)throw Error('Túl sok vezérlő található a fájlban.');
-    const [key,c]=queue[i];if(!c||typeof c!=='object')continue;
-    const label=typeof c.name==='string'?c.name:key;
-    if(/^(?:virtualinput|slider|switch|pushbutton|updownanalog)$/i.test(c.type||''))add(inputs,c.uuidAction||key,label+' · '+c.type);
-    for(const [name,id] of Object.entries(c.states||{}))add(states,id,label+' · '+name);
-    for(const child of Object.entries(c.subControls||{}))queue.push(child);
-  }
-  function options(map){const f=document.createDocumentFragment();for(const [id,label] of map)f.append(new Option(label,id));return f;}
-  $('inputUUIDs').replaceChildren(options(inputs));$('stateUUIDs').replaceChildren(options(states));
-  $('pickerStatus').textContent=inputs.size+' bemenetjelölt és '+states.size+' állapot. A mezőbe írva név vagy UUID alapján választhatsz. Visszajelzéshez a projekthez létrehozott virtuális bemenetet, vezérléshez numerikus állapotot válassz.';
-}
-$('structure').onchange=async e=>{
-  const file=e.target.files[0];if(!file)return;
-  try{if(file.size>8*1024*1024)throw Error('A fájl meghaladja a 8 MiB mérethatárt.');
-    loadStructure(JSON.parse(await file.text()));}
-  catch(err){$('pickerStatus').textContent='A struktúrafájlt nem sikerült beolvasni. '+err.message;}
-  finally{e.target.value='';}
-};
-function drawPoint(p){const box=document.createElement('div'), head=document.createElement('h3'), val=document.createElement('output'), row=document.createElement('div');
-  box.className='point';head.textContent=p.label+' ';val.id='v_'+p.key;val.setAttribute('aria-live','off');val.textContent='—';row.className='row';
-  head.append(val);
-  if(p.feedback)row.append(field('a_'+p.key,(p.key==='uptime'?'Adapter':'Kazán')+' → Loxone · virtuális bemenet UUID',p.action));
-  if(p.writable)row.append(field('s_'+p.key,(p.feedback?'Loxone → kazán':'Loxone → kijelző')+' · állapot UUID',p.state));
-  box.append(head,row);
-  if(p.key==='display_active'){const note=document.createElement('small');note.textContent='0 = kikapcsolva, 1 = aktív. Üres párosítással az engedélyezett kijelző folyamatosan aktív.';box.append(note);}
-  return box;}
+function drawPoint(p){const box=document.createElement('div'),val=document.createElement('output');
+ box.className='point';val.id='v_'+p.key;val.textContent='—';box.append(p.label+' · ',val);return box;}
 function showBrightness(){$('brightnessValue').value=$('brightness').value+'%';}
 $('brightness').oninput=showBrightness;
 function staticFields(){$('staticFields').hidden=$('network').elements.dhcp.checked;}
 $('network').elements.dhcp.onchange=staticFields;
-async function config(){const c=await request('/api/config'), n=$('network').elements, l=$('loxone').elements;
+async function config(){const c=await request('/api/config'), n=$('network').elements, l=$('modbus').elements;
  for(const k of ['ip','gateway','mask','dns','ntp'])n[k].value=c.network[k]||'';
  for(const k of ['dhcp','publicNtp'])n[k].checked=c.network[k];staticFields();
- for(const k of ['host','user','port','ca'])l[k].value=c.loxone[k];l.password.value='';
+ l.client.value=c.client;l.gate.checked=c.gate;
  $('display').elements.enabled.checked=c.display;
  $('brightness').value=c.displayBrightness;showBrightness();
  $('points').replaceChildren(...c.points.map(drawPoint));$('updates').elements.nightly.checked=c.nightly;}
@@ -505,7 +478,7 @@ function showReading(v){
 function showScan(scan,values){
  scanActive=scan.state==='running';
  $('readBoiler').disabled=scanActive||scanPosting;
- let note='Egyszer végigolvassa az összes adatpontot, a párosítatlanokat is.';
+ let note='Egyszer végigolvassa az összes adatpontot, a Modbus beállításától függetlenül.';
  if(scan.state!=='idle'){
    const when=new Date(Date.now()-1000*scan.age).toLocaleString('hu-HU',{dateStyle:'short',timeStyle:'medium'});
    if(scanActive)note='Kiolvasás folyamatban · '+scan.finished+'/'+scan.total;
@@ -528,7 +501,7 @@ async function refreshLiveStatus(){
  try{const s=await readRequest('/api/status');
  if(revision!==scanRevision)return;
  $('connection').textContent=s.connection+' · '+s.address;
- $('miniserver').textContent=s.loxone;$('bus').textContent=s.boiler;
+ $('miniserver').textContent=s.modbus;$('bus').textContent=s.boiler;
  $('displayState').textContent=s.displayState;
  $('otaStatus').textContent=s.ota;$('version').textContent=s.version;
  showScan(s.scan,s.values);for(const v of s.values)showReading(v);
@@ -558,7 +531,7 @@ function form(id,fn){$(id).onsubmit=async e=>{e.preventDefault();if(busy)return;
 form('login',async data=>{await request('/api/login',data);$('login').reset();msg('');await init();setTimeout(refreshLiveStatus,100);});
 $('logout').onclick=async()=>{try{await request('/api/logout',{});location.reload();}catch(e){msg(e.message);}};
 form('network',async data=>msg((await request('/api/network',data)).message));
-form('loxone',async data=>msg((await request('/api/loxone',data)).message));
+form('modbus',async data=>msg((await request('/api/modbus',data)).message));
 form('display',async data=>msg((await request('/api/display',data)).message));
 form('updates',async data=>msg((await request('/api/updates',data)).message));
 form('upload',async data=>{msg('Frissítőcsomag feltöltése…');msg((await request('/api/upload',data.get('firmware'),true)).message);});
@@ -583,25 +556,17 @@ void home() {
 }
 void settings() {
   if (!requireAdmin()) return;
-  std::unique_ptr<Loxone::Config> config(new(std::nothrow) Loxone::Config{});
-  if (!config || !Loxone::load(*config)) return reply(503, "A Miniserver beállításai nem olvashatók.");
-  const Loxone::Settings& server = config->server;
   responseHeaders();
   http.setContentLength(CONTENT_LENGTH_UNKNOWN);
   http.send(200, "application/json", "");
   http.sendContent(String("{\"network\":") + AdapterNet::addressSettingsJson() +
     ",\"display\":" + (AdapterDisplay::configured() ? "true":"false") +
     ",\"displayBrightness\":" + String(AdapterDisplay::brightness()) +
-    ",\"nightly\":" + (nightly ? "true":"false") + ",\"loxone\":{\"host\":" + quote(server.host) +
-    ",\"port\":" + String(server.port ? server.port : 443) + ",\"user\":" + quote(server.user) + ",\"ca\":");
-  http.sendContent(quote(server.ca));
-  http.sendContent("},\"points\":[");
-  for (size_t i = 0; i < AdapterPoints::count() && i < Loxone::MaxPoints; ++i) {
-    const auto& p = AdapterPoints::point(i);
-    const auto& map = config->points[i];
-    http.sendContent(String(i ? ",{" : "{") + "\"key\":" + quote(p.key) + ",\"label\":" + quote(p.label) +
-      ",\"writable\":" + (p.writable ? "true":"false") + ",\"feedback\":" + (AdapterPoints::hasFeedback(i) ? "true":"false") + ",\"action\":" + quote(map.action) +
-      ",\"state\":" + quote(map.state) + "}");
+    ",\"nightly\":" + (nightly ? "true":"false") + ",\"client\":" + quote(clientAddress().c_str()) +
+    ",\"gate\":" + (mbConfig[4] ? "true":"false") + ",\"points\":[");
+  for (size_t i=0;i<AdapterPoints::count();++i) {
+    const auto& p=AdapterPoints::point(i);
+    http.sendContent(String(i ? ",{" : "{") + "\"key\":" + quote(p.key) + ",\"label\":" + quote(p.label) + "}");
   }
   http.sendContent("]}");
   http.sendContent("");
@@ -636,7 +601,7 @@ void status() {
   const uint32_t age = scanStartedUs ? (esp_timer_get_time() - scanStartedUs) / 1000000 : 0;
   http.sendContent(String("{\"address\":") + quote(AdapterNet::address().c_str()) +
     ",\"connection\":" + quote(AdapterNet::wired() ? "Ethernet" : "Wi-Fi") +
-    ",\"loxone\":" + quote(Loxone::status()) + ",\"displayState\":" + quote(AdapterDisplay::status()) + ",\"boiler\":" + quote(Boiler::status()) +
+    ",\"modbus\":" + quote(AdapterModbus::status()) + ",\"displayState\":" + quote(AdapterDisplay::status()) + ",\"boiler\":" + quote(Boiler::status()) +
     ",\"version\":" + String(AdapterOta::version()) + ",\"ota\":" + quote(AdapterOta::status()) +
     ",\"scan\":{\"state\":" + quote(scanStateName(scan.state)) + ",\"finished\":" + String(scan.finished) +
     ",\"total\":" + String(Boiler::count()) + ",\"message\":" + quote(scan.message ? scan.message : "") +
@@ -676,45 +641,17 @@ void status() {
   http.sendContent(rows);
   http.sendContent("");
 }
-template<size_t N> bool copyArg(const String& name, char (&dest)[N]) {
-  if (!http.hasArg(name)) return false;
-  const String value = http.arg(name);
-  if (value.length() >= N || memchr(value.c_str(), 0, value.length())) return false;
-  memcpy(dest, value.c_str(), value.length() + 1);
-  return true;
-}
-void saveLoxone() {
+void saveModbus() {
   if (!requireAdmin(true)) return;
-  std::unique_ptr<Loxone::Config> config(new(std::nothrow) Loxone::Config{});
-  if (!config || !Loxone::load(*config)) return reply(503, "A beállítások nem olvashatók.");
-  auto& s = config->server;
-  const String port = http.arg("port");
-  if (port.isEmpty() || port.length() > 5 || strspn(port.c_str(),"0123456789") != port.length() ||
-      port.toInt() < 1 || port.toInt() > 65535) return reply(400, "Érvénytelen Miniserver-port.");
-  s.port = static_cast<uint16_t>(port.toInt());
-  if (!copyArg("host",s.host) || !copyArg("user",s.user) || !copyArg("ca",s.ca) ||
-      (!http.arg("password").isEmpty() && !copyArg("password",s.password)))
-    return reply(400, "Hiányzó vagy túl hosszú Loxone-beállítás.");
-  for (size_t i = 0; i < AdapterPoints::count() && i < Loxone::MaxPoints; ++i) {
-    const auto& p = AdapterPoints::point(i);
-    auto& m = config->points[i];
-    if (AdapterPoints::hasFeedback(i) && !copyArg(String("a_") + p.key, m.action)) return reply(400, "Érvénytelen virtuális bemenet UUID.");
-    if (p.writable) {
-      const String name=String("s_")+p.key;
-      // Older open admin pages do not submit the new local display mapping.
-      if (i==AdapterPoints::displayActiveIndex() && !http.hasArg(name)) continue;
-      if (!copyArg(name, m.state)) return reply(400, "Érvénytelen állapot UUID.");
-    } else {
-      m.state[0] = 0;
-    }
-  }
-  const char* reason = nullptr;
-  if (!Loxone::valid(*config,&reason))
-    return reply(400, reason ? reason : "Ellenőrizd a Miniserver címét, tanúsítványát, hozzáférését és az UUID-ket.");
-  if (!Loxone::save(*config)) return reply(503, "A mentés sikertelen.");
-  reply(200, "A Loxone-beállítások mentve. Az adapter újraindul.");
-  rebootAt = millis() + 1200;
-  rebootPending = true;
+  if (!http.hasArg("client")) return reply(400,"Hiányzó címmező.");
+  const String text=http.arg("client");
+  IPAddress ip(0,0,0,0);
+  if (text.length() && (!ip.fromString(text) || ip.toString()!=text || !ip[0] || ip[0]>=224 || ip[0]==127))
+    return reply(400,"Érvénytelen Miniserver IPv4-cím.");
+  uint8_t next[]={ip[0],ip[1],ip[2],ip[3],uint8_t(http.hasArg("gate"))};
+  if (prefs.putBytes("modbus",next,sizeof(next))!=sizeof(next)) return reply(503,"Sikertelen mentés.");
+  reply(200,"Modbus-beállítások mentve. Az adapter újraindul.");
+  rebootAt=millis()+1200; rebootPending=true;
 }
 void finishUpload() {
   const bool access = authorized(true);
@@ -757,6 +694,9 @@ void begin() {
                prefs.getBytes("admin",&record,sizeof(record)) == sizeof(record);
     storageReady = enrolled; // An invalid verifier must never enable first-use pairing.
   }
+  if (storageReady && enrolled && prefs.getBytesLength("modbus")==sizeof(mbConfig) &&
+      prefs.getBytes("modbus",mbConfig,sizeof(mbConfig))==sizeof(mbConfig))
+    AdapterModbus::configure(IPAddress(mbConfig),mbConfig[4]!=0);
   nightly = storageReady && prefs.getBool("nightly",true);
   if (storageReady && !enrolled) {
     token(bootstrap);
@@ -804,7 +744,7 @@ void begin() {
           http.arg("dns"),http.arg("ntp"),http.hasArg("publicNtp"))) return reply(400,"Az IP-beállítások hibásak vagy nem menthetők.");
     reply(200,"A hálózati beállítások mentve. Újraindítás után az új címen csatlakozhatsz.");
   });
-  http.on("/api/loxone",HTTP_POST,saveLoxone);
+  http.on("/api/modbus",HTTP_POST,saveModbus);
   http.on("/api/display",HTTP_POST,[]{
     if (!requireAdmin(true)) return;
     if (AdapterOta::updating() || rebootPending) return reply(409,"Másik művelet van folyamatban.");

@@ -35,7 +35,7 @@ void cycle(unsigned ms=16000) {
   for (unsigned i=0;i<ms;i+=50) { clockMs+=50; Boiler::tick(); }
 }
 void change(size_t id,float value) {
-  assert(Boiler::command(id,value)); cycle();
+  assert(Boiler::command(id,value)); assert(Boiler::commandResult()==1); cycle();
 }
 
 void testPairedTraffic() {
@@ -43,7 +43,7 @@ void testPairedTraffic() {
   Boiler::setLinked(flow,false,true);
   cycle(125000);
   assert(submissions==0); // A command mapping alone needs no background probe.
-  assert(strstr(Boiler::status(),"Loxone-parancsra vár"));
+  assert(strstr(Boiler::status(),"Modbus-parancsra vár"));
 
   Boiler::setLinked(outdoor,true,false);
   Boiler::setLinked(pressure,true,false);
@@ -346,7 +346,7 @@ int main() {
   assert(!Boiler::command(flow,NAN) && !Boiler::command(dhw,50.5f) && !Boiler::command(power,3));
   change(flow,50); assert(writes.size()==1 && writes.back().number==10816 && writes.back().value==500);
   change(flow,50); assert(writes.size()==1);
-  registers[270]=1200; change(flow,52); assert(writes.size()==1 && strstr(Boiler::status(),"H54"));
+  registers[270]=1200; change(flow,52); assert(writes.size()==1 && Boiler::commandResult()==3 && strstr(Boiler::status(),"H54"));
   registers[270]=0; change(flow,76); assert(writes.size()==1);
   change(dhw,51); assert(writes.size()==2 && writes.back().number==19 && writes.back().value==510);
   change(dhw,66); assert(writes.size()==2);
@@ -365,7 +365,7 @@ int main() {
   registers[363]=3; change(power,0); assert(writes.size()==4); registers[363]=1;
   registers[19]=0x8000; change(dhw,48); assert(writes.size()==4); registers[19]=510;
   echo=false; change(flow,51); assert(writes.size()==5 && strstr(Boiler::status(),"Eltérés")); echo=true;
-  acknowledge=false; change(flow,51); assert(writes.size()==6 && strstr(Boiler::status(),"megerősítve")); acknowledge=true;
+  acknowledge=false; change(flow,51); assert(writes.size()==6 && Boiler::commandResult()==2 && strstr(Boiler::status(),"megerősítve")); acknowledge=true;
   Boiler::setLinked(outdoor,true,false); cycle(); assert(Boiler::read(outdoor,value) && std::abs(value+0.3)<0.001);
   registers[12]=0xffff; cycle(); assert(Boiler::read(outdoor,value) && std::abs(value+0.1)<0.001);
   registers[12]=0x8000; cycle(); assert(!Boiler::read(outdoor,value));
