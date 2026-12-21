@@ -101,7 +101,9 @@ uint8_t checksum(uint16_t number) {
   return c ^ (number>>8);
 }
 void note(const char* msg) { commandText=msg; commandAt=millis(); }
-void dropJob(const char* msg) {
+uint16_t result;
+void dropJob(const char* msg,bool confirmed=false) {
+  if (active!=NoPoint && msg) result=confirmed ? 2 : 3;
   if (active!=NoPoint && msg) note(msg);
   active=NoPoint;
   next=Stage::Idle;
@@ -259,11 +261,11 @@ void complete(const EbusResult& r,uint32_t now) {
           (active==Dhw && (v<300 || v>800))) {
         dropJob("A beállítás jelenlegi értéke érvénytelen"); break;
       }
-      if (v==desired) dropJob("A kazán már a kért beállítást használja");
+      if (v==desired) dropJob("A kazán már a kért beállítást használja",true);
       else next=Stage::Write;
       break;
     case Stage::Verify:
-      dropJob(v==desired?"Parancs visszaolvasással megerősítve":"Eltérés: a kazán nem a kért beállítást adta vissza");
+      dropJob(v==desired?"Parancs visszaolvasással megerősítve":"Eltérés: a kazán nem a kért beállítást adta vissza",v==desired);
       break;
     default: break;
   }
@@ -271,7 +273,6 @@ void complete(const EbusResult& r,uint32_t now) {
 }
 size_t count() { return N; }
 const Point& point(size_t i) { return regs[i].point; }
-bool isProgramControl(size_t i) { return i==Program || i==Enable; }
 void begin() {
   ready=ebusBegin();
   if (!ready) busText="Az eBUS illesztő nem indult el";
@@ -359,23 +360,30 @@ ScanValue scanValue(size_t i,float& value) {
   if (scanValues[i]==ScanValue::Available) value=scanNumbers[i];
   return scanValues[i];
 }
-bool command(size_t i,double value) {
-  if (i>=N || !samples[i].commands || !ready || conflictLatched || !isfinite(value)) return false;
+uint16_t commandResult() { return result; }
+unsigned wireScale(size_t i) { return regs[i].kind==Kind::Bit ? 1 : regs[i].scale; }
+bool legalCommand(size_t i,double value) {
   const bool allowed=(i==Flow && value>=20 && value<=90) ||
                      (i==Dhw && value>=30 && value<=80) ||
                      (i==Enable && (value==0 || value==1)) ||
                      (i==Program && programme(value));
-  if (!allowed || value!=floor(value)) { note("A parancs értéke vagy lépésköze érvénytelen"); return false; }
+  return allowed && value==floor(value);
+}
+bool command(size_t i,double value) {
+  if (i>=N || !samples[i].commands || !ready || conflictLatched || !isfinite(value)) return false;
+  if (!legalCommand(i,value)) { note("A parancs értéke vagy lépésköze érvénytelen"); return false; }
   // Supersede an older, still unsent request for this point.
   if (active==i && flight!=Stage::Write && flight!=Stage::Verify && next!=Stage::Verify) {
     ebusCancel(); flight=Stage::Idle; dropJob(nullptr);
   }
   if (i==Enable) value=value==0 ? Standby : Winter;
   samples[i].requested=static_cast<uint16_t>(value*regs[i].scale);
+  result=1;
   samples[i].queued=true; samples[i].since=millis();
   return true;
 }
 void cancelCommands() {
+  if (result==1) result=3;
   for (auto& s:samples) s.queued=false;
   // A Miniserver disconnect must not cancel an independent, read-only LCD poll.
   if (localMask && active==NoPoint) return;
@@ -387,7 +395,7 @@ void cancelCommands() {
 const char* status() {
   if (ready && ebusAddressConflict()) return "eBUS címütközés (0x31), a küldés letiltva";
   if (commandText && !elapsed(millis(),commandAt,90000)) return commandText;
-  if (ready && hasLinks && !hasTelemetry && active==NoPoint) return "Loxone-parancsra vár";
+  if (ready && hasLinks && !hasTelemetry && active==NoPoint) return "Modbus-parancsra vár";
   return busText;
 }
 void tick() {
@@ -418,7 +426,7 @@ void tick() {
     }
     return;
   }
-  if (active!=NoPoint && elapsed(now,jobSince,JobAge) && next!=Stage::Verify) dropJob("A parancs időkorlátja lejárt");
+  if (active!=NoPoint && elapsed(now,jobSince,next==Stage::Verify ? JobAge+5000 : JobAge)) dropJob("A parancs időkorlátja lejárt");
   if (!elapsed(now,lastBus,next==Stage::Verify?1000:350)) return;
   if (next==Stage::Variant) { submit(next,363,now); return; }
   if (active==NoPoint) {
@@ -426,7 +434,7 @@ void tick() {
       auto& s=samples[i];
       if (!s.queued) continue;
       s.queued=false;
-      if (elapsed(now,s.since,JobAge)) { note("Lejárt Loxone-parancs elvetve"); continue; }
+      if (elapsed(now,s.since,JobAge)) { result=3; note("Lejárt Modbus-parancs elvetve"); continue; }
       active=i; desired=s.requested; jobSince=s.since;
       guardStep=0; next=Stage::Identify;
       break;
