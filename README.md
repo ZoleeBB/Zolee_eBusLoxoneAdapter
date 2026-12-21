@@ -2,7 +2,7 @@
 
 ![Zolee eBUS × Loxone – eBUS Adapter Stick C6 és Waveshare 35079 körkijelző a WOLF FGB-28 fűtési nézetével](assets/branding/readme-banner.jpg)
 
-A firmware egy **WOLF FGB-28** kazánt köt össze a helyi **Loxone Gen2 Miniserverrel** az **eBUS Adapter Stick C6** segítségével. A Loxone beállíthatja a kazán előremenő hőmérsékletét, a használati melegvíz (HMV) tárolójának célhőmérsékletét és a kazán programját. A mért értékek és az állapotok visszajelzésként megjelenhetnek a Loxone-ban. A Stick önállóan működik, külön ebusd kiszolgáló nélkül.
+Az **eBUS Adapter Stick C6** Modbus TCP-szerverként teszi elérhetővé a **WOLF FGB-28** kazán adatait a helyi **Loxone Miniserver** számára. A Loxone beállíthatja a kazán előremenő hőmérsékletét, a használati melegvíz (HMV) tárolójának célhőmérsékletét és a kazán programját. A mért értékek és az állapotok visszajelzésként megjelenhetnek a Loxone-ban. A Stick önállóan működik, külön ebusd kiszolgáló nélkül.
 
 [Legújabb kiadás](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest) · [Kazánkompatibilitás](#kazánkompatibilitás) · [Első telepítés](#első-telepítés) · [Opcionális körkijelző](#opcionális-körkijelző) · [Üzemmódok](#üzemmódok) · [Modbus TCP és sablon](#modbus-tcp-és-loxone-config) · [Hibakeresés](#hibakeresés)
 
@@ -14,7 +14,9 @@ A firmware egy **WOLF FGB-28** kazánt köt össze a helyi **Loxone Gen2 Miniser
 | Kijelző | Opcionális Waveshare 35079, 1,85″, 360 × 360, közvetlen QSPI |
 | Miniserver | Modbus TCP-kliens, helyi IPv4-hálózat, TCP 502 |
 
-A C6-fordítás, a virtuális eBUS-on végzett próbák és a gazdagépes regressziós tesztek automatizáltak. A tényleges FGB-28, a Stick és a Miniserver együttes helyszíni ellenőrzése még hátravan. Első próbához az előremenő **mért** hőmérsékletét párosítsd, és hasonlítsd össze a kazán előlapján látható értékkel. [Tesztek és fordítások](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/actions/workflows/firmware.yml)
+Fejlesztési ágról teszteléshez az adott commit sikeres **C6 firmware** futásának **c6-images** csomagját és ugyanarról az ágról az XML-sablont használd. A *Legújabb kiadás* hivatkozás a kiadott firmware-re mutat.
+
+A C6-fordítás, a virtuális eBUS-on végzett próbák és a gazdagépes regressziós tesztek automatizáltak. A tényleges FGB-28, a Stick és a Miniserver együttes helyszíni ellenőrzése még hátravan. Első próbához a sablon **Előremenő hőmérséklet** érzékelőjét olvasd (FC04, 5-ös cím), és hasonlítsd össze a kazán előlapján látható értékkel. [Tesztek és fordítások](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/actions/workflows/firmware.yml)
 
 ## Opcionális körkijelző
 
@@ -132,7 +134,7 @@ Aktív időjárásfüggő görbe mellett a kazán a külső érzékelő alapján
 
 ## Első telepítés
 
-**1. Gyári mentés és USB-s telepítés.** A kiadásból töltsd le a `zolee-ebus-c6-factory.bin` fájlt. Tartsd lenyomva a Stick gombját az USB-csatlakoztatás közben a letöltési módhoz. Az alábbi Windows-példa az esptool 5 szintaxisát használja. A `COM5` helyére a Stick portját írd. Az első parancs menti az adott példány teljes gyári flashét. A második felülírja a flasht az új partíciókiosztással és a firmware-rel. A mentést őrizd meg. Az írás után indítsd újra a Sticket. [Telepítőkép](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest/download/zolee-ebus-c6-factory.bin) · [Hardver, ábra és lábkiosztás](https://adapter.ebusd.eu/v5-c6/stick.en.html)
+**1. Gyári mentés és USB-s telepítés.** A kiadásból töltsd le a `zolee-ebus-c6-factory.bin` fájlt. Tartsd lenyomva a Stick gombját az USB-csatlakoztatás közben a letöltési módhoz. Fejlesztési ágon a megfelelő tesztcsomagban ugyanez a fájlnév. Az alábbi Windows-példa az esptool 5 szintaxisát használja. A `COM5` helyére a Stick portját írd. Az első parancs menti az adott példány teljes gyári flashét. A második felülírja a flasht az új partíciókiosztással és a firmware-rel. A mentést őrizd meg. Az írás után indítsd újra a Sticket. [Telepítőkép](https://github.com/ZoleeBB/Zolee_eBusLoxoneAdapter/releases/latest/download/zolee-ebus-c6-factory.bin) · [Hardver, ábra és lábkiosztás](https://adapter.ebusd.eu/v5-c6/stick.en.html)
 
 ```powershell
 esptool --chip esp32c6 --port COM5 read-flash 0x0 0x400000 original-stick-c6.bin
@@ -152,14 +154,14 @@ A beállítóhálózaton a Wi-Fi-párosítás érhető el. Az első párosítás
 
 ## Modbus TCP és Loxone Config
 
-1. Foglalj állandó IPv4-címet a Sticknek és a Miniservernek. A Stick webfelületén a **Modbus TCP** részen add meg a **Miniserver** címét és mentsd. Üres címnél a szerver le van tiltva. A régi WSS- és UUID-beállításokat az új firmware nem használja.
+1. Foglalj állandó IPv4-címet a Sticknek és a Miniservernek. A Stick webfelületén a **Modbus TCP** részen add meg a **Miniserver** címét és mentsd. A Stick újraindul. Üres címnél a szerver le van tiltva. A régi WSS- és UUID-beállításokat az új firmware nem használja.
 2. Töltsd le a [magyar eszközsablont](templates/MB_Zolee_WOLF_FGB28.xml) a nyers XML-fájlként. A Loxone Config eszközsablon-kezelőjében válaszd a sablon importálását. A hálózati perifériák alá adj hozzá **Modbus Server** kapcsolatot a **Stick** IPv4-címével és **502** porttal, majd alá a **Zolee eBUS – WOLF FGB-28** eszközt a sablonból, **1** eszközcímmel. A kapcsolat a helyi IP-hálózaton működik, RS485 Extension nélkül.
 3. Elsőként az **Előremenő hőmérséklet** érzékelőt figyeld meg (FC04, 5-ös cím). Ellenőrizd az eBUS-kapcsolatot és az értéket a kazán előlapján. Ezután kösd be a kívánt vezérléseket, a programhoz válassz egyetlen parancsforrást. Az írás változásra történjen.
 4. Frissítéskor a régi virtuális bemenetek és kimenetek helyére kösd a sablon érzékelőit és aktorait a Loxone programban. Az adapter oldalán nincs szükség Miniserver-fiókra. A korábbi programodról ments másolatot az átállás előtt.
 
 **[Teljes regisztertábla](docs/modbus.md)** · Azonos táblázat nyitható le az adapter **Modbus TCP** paneljén. A címek közvetlen, nullától induló protokollcímek. A csak olvasható bemeneti regiszterek **0–35** között vannak (FC04). Az olvasható és írható holding regiszterek **1000–1004** között vannak (FC03 és FC06).
 
-- A 0–29-es cím a kazán utolsó friss mérését adja. A hiányzó vagy 75 másodpercnél régebbi minta nyers értéke 0x8000. Vezérlési logikában az érvényességi bitet is ellenőrizd: a 33-as szó 0–15. bitje a 0–15. címhez, a 34-es szó 0–13. bitje a 16–29. címhez tartozik. A 32-es szó friss eBUS-kommunikációt jelez. A 30–31-es szó az üzemidő percekben, magas szóval elöl.
+- A 0–29-es cím a kazán utolsó friss mérését adja. A hiányzó vagy 75 másodpercnél régebbi minta nyers értéke 0x8000. Vezérlési logikában az érvényességi bitet is ellenőrizd: a 33-as szó 0–15. bitje a 0–15. címhez, a 34-es szó 0–13. bitje a 16–29. címhez tartozik. A 32-es szó friss eBUS-kommunikációt jelez. Az **Adapter üzemideje** egyetlen Loxone-érzékelő. Kézi beállításnál az I/O-cím **30**, a funkció **FC04**, a típus **UInt32**, az egység **perc**. A 31-es címet a Config ugyanennek az értéknek az alsó szavaként olvassa.
 - Az 1000 és 1001 egész °C-ot vár. Az 1002 programkódjai 1 (készenlét), 3 (tél), 5 (nyár). Az 1003 ugyanazt a kazánprogramot állítja, 0 készenlétet, 1 téli üzemet kér. Az 1000–1003 visszaolvasása az utolsó érvényes kazánmérést adja, hiányakor 04-es kivétellel válaszol. Az 1004 a kijelző kért állapotát adja vissza, 0 vagy 1.
 - Az FC06 válasz a kérés átvételét igazolja. A **35-ös regiszter** mutatja a kazánparancs eredményét: 0 = még nincs parancs, 1 = folyamatban, 2 = kazánról megerősítve, 3 = sikertelen vagy megszakadt. Az elutasítás oka a weboldal eBUS állapotánál olvasható. Egyszerre egy kazánparancs futhat. Ha egy további írás 06-os „foglalt” választ kap, a korábbi parancs befejezése után küldd újra. Az értékhatáron kívüli írás 03-as, az ismeretlen cím 02-es kivételt kap.
 - A Modbus-lekérdezés gyorsítótárból olvas. Beállított Miniserver-cím és aktív hálózat mellett az adapter mind a 30 kazánadatpontot frissíti, a kijelzővel közös ütemezőn keresztül. A webes **Kazán olvasása** külön, egyszeri kiolvasást is indíthat. A szerver egyszerre egy, a megadott IP-ről érkező klienst szolgál ki. A hagyományos Modbus TCP nem titkosít és nem hitelesít: a portot megbízható helyi hálózaton használd.
@@ -170,7 +172,7 @@ A beállítóhálózaton a Wi-Fi-párosítás érhető el. Az első párosítás
 | Fűtést kér a ház, és tényleg fűt a kazán? | A `thermostat` mutatja az E1 termosztát állapotát. Az `operating = 10` fűtési üzemet jelez. A `flame` és a `modulation` az égő tényleges működését mutatja. |
 | Éppen a HMV-tárolót fűti a kazán? | Az `operating = 7` HMV-készítést jelez. A `dhw` a mért tárolóhőmérséklet, a `dhw_set` a beállított cél. A `valve_dhw` a váltószelep helyzetéről ad külön visszajelzést. |
 | Mekkora a fűtővíz hőmérséklet-különbsége? | A Loxone-ban számold ki a `flow − return` különbséget. Mellette a `pump` és a `pump_speed` mutatja, hogy jár-e a kazánköri szivattyú, és milyen fordulatszázalékon. |
-| Milyen jelből készülhet riasztás? | A `pressure` a mért rendszernyomást adja barban. A `burner_fault` bináris égőhibajel. Az előlapon megjelenő konkrét Wolf-hibaszámhoz nincs párosítható adatpont. |
+| Milyen jelből készülhet riasztás? | A `pressure` a mért rendszernyomást adja barban. A `burner_fault` bináris égőhibajel. Az égőhibajel az általános hibaállapotot mutatja. A konkrét Wolf-hibakódot a kazán előlapján olvasd le. |
 
 A szivattyút és a váltószelepet a kazán saját szabályozója működteti. A H15 tárolóhiszterézis (mekkora lehűlés után indul újra a tárolófűtés) és a H07 szivattyú-utánfutás szerelői beállítások. Ezekhez a firmware nem ad olvasási vagy írási pontot. [WOLF szerelési útmutató, H07 és H15](https://wolf-hu.eu/wp-content/uploads/szerelesi_utasitasok/fali-kazanok/FGB-%28K%29%20szerel%C3%A9si%20utas%C3%ADt%C3%A1s_3066488_202003.pdf#page=35) · [FGB üzemállapotkódok](https://github.com/vgropp/wolf-registers/blob/68af44fe2461fbe35739d321dfd650cb227c189d/HISTORY.md)
 
@@ -185,7 +187,7 @@ A szivattyút és a váltószelepet a kazán saját szabályozója működteti. 
 
 Az adapter adatpontonként az utolsó élő mintának és a legutóbbi kézi kiolvasás eredményének tart fenn helyet a RAM-ban. A méréseket nem naplózza a flashbe. A passzívan megfigyelt eBUS-üzenetek nyolc férőhelyes körpufferbe kerülnek. A Modbus szerver egyetlen 260 bájtos keretpuffert használ, az OTA-képet pedig darabokban írja a flashbe. A hálózati kapcsolatoknak és a webes kéréseknek futás közben további, átmeneti memória kell.
 
-Az adapter önállóan újracsatlakozik hálózati vagy Miniserver-kiesés után. Napi ütemezett újraindítás nincs. Az ESP32-C6 megszakításfigyelő watchdogja kezelhet tartósan blokkolt megszakítást. A feladatfigyelő watchdog az indulás után a teljes főciklust figyeli. Ha két percig egyetlen kör sem ér véget, újraindítja az adaptert. A hálózatra vagy eBUS-válaszra váró, működő főciklus továbbra is visszajelez. A hosszú távú stabilitás ellenőrzéséhez a tényleges összeállításon tartós próba szükséges, ismételt hálózatvesztéssel, újracsatlakozással és kézi kiolvasással. [ESP-IDF watchdogok](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32c6/api-reference/system/wdts.html)
+Hálózatkiesés után a Stick helyreállítja a hálózati kapcsolatát, majd ismét fogadja a Miniserver kéréseit. Napi ütemezett újraindítás nincs. Az ESP32-C6 megszakításfigyelő watchdogja kezelhet tartósan blokkolt megszakítást. A feladatfigyelő watchdog az indulás után a teljes főciklust figyeli. Ha két percig egyetlen kör sem ér véget, újraindítja az adaptert. A hálózatra vagy eBUS-válaszra váró, működő főciklus továbbra is visszajelez. A hosszú távú stabilitás ellenőrzéséhez a tényleges összeállításon tartós próba szükséges, ismételt hálózatvesztéssel, újracsatlakozással és kézi kiolvasással. [ESP-IDF watchdogok](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32c6/api-reference/system/wdts.html)
 
 ## Kiadás és frissítés
 
@@ -207,7 +209,7 @@ Az automatikus frissítő budapesti idő szerint éjfélkor ellenőrzi a legfris
 | Az elmentett fix IP vagy a megváltozott Wi-Fi-jelszó miatt az adapter elérhetetlen. | A fizikai USB-konzolon a `network-reset` parancs törli az IP-, Wi-Fi- és NTP-beállításokat, majd újraindítja a Sticket. A Modbus-beállítások és az adminjelszó megmaradnak. |
 | A Miniserver nem kap választ. | Ellenőrizd a Miniserver engedélyezett IPv4-címét a Sticken, a Stick címét a Configban, az 502-es portot és az 1-es eszközcímet. |
 | A kazán célértéke nem változik. | Ellenőrizd a 35-ös regisztert és a webes eBUS állapotát, az értékhatárokat, előremenőnél a H54-et is. |
-| A nyári üzem visszajelzése 1. | Az `enabled` bináris jel nyári és téli üzemben is 1. A háromállású kijelzéshez a `program` visszajelzését kapcsold egy numerikus virtuális bemenetre. |
+| A nyári üzem visszajelzése 1. | Az `enabled` bináris jel nyári és téli üzemben is 1. A háromállású kijelzéshez a sablon **Kazán üzemmódja** érzékelőjét használd (FC04, 2-es cím). |
 
 ## Fordítás és források
 
@@ -220,7 +222,7 @@ arduino-cli core install esp32:esp32@3.3.8 --additional-urls "$index"
 bash scripts/build.sh build 1
 ```
 
-A `build 1` példában az `1` a csomagba épített kiadásazonosító. Az OTA a telepítettnél nagyobb azonosítót fogad el. A tesztparancsokat a [CI munkafolyamat](.github/workflows/firmware.yml) tartalmazza.
+A `build 1` példában az `1` a csomagba épített kiadásazonosító. Az OTA a telepítettnél nagyobb azonosítót fogad el. A regiszterkiosztás dokumentációját, webes táblázatát és XML-sablonját a `python3 scripts/modbus_catalog.py` állítja elő. A `python3 scripts/modbus_catalog.py --check` ellenőrzi, hogy a repóban mindhárom naprakész. A tesztparancsokat a [CI munkafolyamat](.github/workflows/firmware.yml) tartalmazza.
 
 - A gyári C6 firmware-repó a hardver dokumentációját és a változásnaplót közli. A saját firmware nyílt eBUS-könyvtárral és külön hálózati kóddal készült. [Gyári firmware](https://github.com/john30/ebusd-esp32) · [ebusd és protokollreferencia](https://github.com/john30/ebusd)
 - Az eBUS-buszhozzáférés időzítése és a protokoll Roland Jax és a közreműködők munkájára épül. A C6-porthoz készült módosításokat és a szimulátoros tesztet a `scripts` könyvtár tartalmazza. [yuhu-/ebus](https://github.com/yuhu-/ebus/tree/1c9f4f929d6bfb6bd1b23877b4bfbcd5c76f9b75) · [C6-módosítások](scripts/ebus-c6.patch)

@@ -1,8 +1,20 @@
 # Modbus TCP-regisztertábla
 
-TCP 502 · Unit ID 1 · 0-alapú címek. A fizikai érték a nyers érték és az osztó hányadosa. U32 esetén a magas szó az első.
+[Beállítás és hibakeresés](../README.md#modbus-tcp-és-loxone-config) · [Magyar Loxone-sablon](../templates/MB_Zolee_WOLF_FGB28.xml)
 
-| Cím (0-alapú) | Magyar név | Funkció | Típus | Nyers osztó | Egység |
+TCP-port 502, eszközcím (Unit ID) 1. FC04 olvassa a 0–35-ös bemeneti regisztereket. Az 1000–1004-es holding regisztereket FC03 olvassa, FC06 egyenként írja.
+
+A Loxone Config I/O-cím mezőjébe a táblázat kezdőcímét írd. Az Adapter üzemideje egyetlen érzékelő: kezdőcím 30, FC04, előjel nélküli 32 bites egész (U32), perc. A 30-as cím a magas, a 31-es az alacsony szó. A sablon mindkettőt egy értékként olvassa. Az üzemidő a Stick újraindításakor nulláról indul.
+
+U16 = előjel nélküli, S16 = előjeles 16 bites egész. A fizikai értéket a nyers érték és az osztó hányadosa adja. Az 5-ös címen például 425 jelentése 42,5 °C. A magyar sablon elvégzi az átváltást.
+
+A 0–29-es címeken a hiányzó vagy lejárt minta nyers értéke 0x8000. Az érvényességet a 33-as szó 0–15. bitje (0–15. cím), illetve a 34-es szó 0–13. bitje (16–29. cím) jelzi. Az 1-es bitérték érvényes mintát jelent.
+
+A 35-ös regiszter a kazánparancs eredménye. 0 = még nincs parancs, 1 = folyamatban, 2 = kazánról megerősítve, 3 = sikertelen vagy megszakadt. Az FC06 nyugtája a kérés átvételét jelzi.
+
+Az 1000 és 1001 egész °C-ot vár. Az 1002 programkódjai: 1 = készenlét, 3 = tél, 5 = nyár. Az 1003 ugyanazt a programot kapcsolja: 0 = készenlét, 1 = tél. Az 1004 írásához engedélyezd a kijelző távoli vezérlését a webfelületen (0 = alszik, 1 = aktív). Visszaolvasáskor a kért állapotot látod.
+
+| I/O-kezdőcím (0-alapú) | Magyar név | Funkció | Típus | Nyers osztó | Egység |
 |---|---|---|---|---|---|
 | 0 | Előremenő beállítás (H54 = 0) | 04 | S16 | 10 | °C |
 | 1 | HMV-tároló beállítás | 04 | S16 | 10 | °C |
@@ -34,7 +46,7 @@ TCP 502 · Unit ID 1 · 0-alapú címek. A fizikai érték a nyers érték és a
 | 27 | HMV felső határ | 04 | S16 | 10 | °C |
 | 28 | HMV-konfiguráció (3 = tároló) | 04 | U16 | 1 | — |
 | 29 | Kazán firmware-verziója | 04 | S16 | 100 | — |
-| 30–31 | Adapter üzemideje | 04 | U32 | 1 | perc |
+| 30 | Adapter üzemideje | 04 | U32 | 1 | perc |
 | 32 | eBUS-kapcsolat aktív | 04 | U16 | 1 | — |
 | 33 | Érvényes kazánadatok (0–15) | 04 | U16 | 1 | — |
 | 34 | Érvényes kazánadatok (16–29) | 04 | U16 | 1 | — |

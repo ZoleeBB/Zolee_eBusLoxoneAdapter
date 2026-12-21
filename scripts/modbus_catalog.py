@@ -35,10 +35,10 @@ def catalog():
 def files():
     root = ET.Element("Modbus", Title="Zolee eBUS – WOLF FGB-28", Comment="", Channel="1")
     ET.SubElement(root, "Info", templateType="7", minVersion="15000227")
-    header = ["Cím (0-alapú)", "Magyar név", "Funkció", "Típus", "Nyers osztó", "Egység"]
+    header = ["I/O-kezdőcím (0-alapú)", "Magyar név", "Funkció", "Típus", "Nyers osztó", "Egység"]
     table = [header]
     for addr, name, unit, kind, scale, rw in catalog():
-        table.append([str(addr) if kind != "U32" else "30–31", name, "03 / 06" if rw else "04",
+        table.append([str(addr), name, "03 / 06" if rw else "04",
                       kind, str(scale), unit or "—"])
         for fc in ([3, 6] if rw else [4]):
             decimals = {1: "", 10: ".1", 100: ".2"}[scale]
@@ -54,12 +54,32 @@ def files():
             else:
                 cmd.set("ModbusPollingCycle", "10")
     ET.indent(root, space="  ")
-    markdown = ["# Modbus TCP-regisztertábla", "", "TCP 502 · Unit ID 1 · 0-alapú címek. A fizikai érték a nyers érték és az osztó hányadosa. U32 esetén a magas szó az első.", ""]
+    notes = [
+        "TCP-port 502, eszközcím (Unit ID) 1. FC04 olvassa a 0–35-ös bemeneti regisztereket. "
+        "Az 1000–1004-es holding regisztereket FC03 olvassa, FC06 egyenként írja.",
+        "A Loxone Config I/O-cím mezőjébe a táblázat kezdőcímét írd. Az Adapter üzemideje egyetlen érzékelő: "
+        "kezdőcím 30, FC04, előjel nélküli 32 bites egész (U32), perc. A 30-as cím a magas, a 31-es az alacsony szó. "
+        "A sablon mindkettőt egy értékként olvassa. Az üzemidő a Stick újraindításakor nulláról indul.",
+        "U16 = előjel nélküli, S16 = előjeles 16 bites egész. A fizikai értéket a nyers érték és az osztó hányadosa adja. "
+        "Az 5-ös címen például 425 jelentése 42,5 °C. A magyar sablon elvégzi az átváltást.",
+        "A 0–29-es címeken a hiányzó vagy lejárt minta nyers értéke 0x8000. Az érvényességet a 33-as szó "
+        "0–15. bitje (0–15. cím), illetve a 34-es szó 0–13. bitje (16–29. cím) jelzi. Az 1-es bitérték érvényes mintát jelent.",
+        "A 35-ös regiszter a kazánparancs eredménye. 0 = még nincs parancs, 1 = folyamatban, "
+        "2 = kazánról megerősítve, 3 = sikertelen vagy megszakadt. Az FC06 nyugtája a kérés átvételét jelzi.",
+        "Az 1000 és 1001 egész °C-ot vár. Az 1002 programkódjai: 1 = készenlét, 3 = tél, 5 = nyár. "
+        "Az 1003 ugyanazt a programot kapcsolja: 0 = készenlét, 1 = tél. Az 1004 írásához engedélyezd "
+        "a kijelző távoli vezérlését a webfelületen (0 = alszik, 1 = aktív). Visszaolvasáskor a kért állapotot látod.",
+    ]
+    markdown = ["# Modbus TCP-regisztertábla", "", "[Beállítás és hibakeresés](../README.md#modbus-tcp-és-loxone-config) · "
+                "[Magyar Loxone-sablon](../templates/MB_Zolee_WOLF_FGB28.xml)", ""]
+    for note in notes:
+        markdown.extend([note, ""])
     for i, row in enumerate(table):
         markdown.append("| " + " | ".join(row) + " |")
         if not i:
             markdown.append("|" + "---|" * len(header))
-    markup = ['R"TABLE(<div style="overflow-x:auto"><table>']
+    markup = ['R"TABLE('] + [f"<p>{html.escape(note)}</p>" for note in notes]
+    markup.append('<div style="overflow-x:auto"><table>')
     for i, row in enumerate(table):
         tag = "td" if i else "th"
         markup.append("<tr>" + "".join(f"<{tag}>{html.escape(v)}</{tag}>" for v in row) + "</tr>")
